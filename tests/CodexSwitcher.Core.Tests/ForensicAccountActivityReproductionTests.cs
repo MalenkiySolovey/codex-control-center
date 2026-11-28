@@ -52,6 +52,15 @@ public sealed class ForensicAccountActivityReproductionTests
     [Fact]
     public async Task Forensics_Reproduction_AccountActivity_AgainstProductionRuntime()
     {
+        if (Environment.GetEnvironmentVariable("CODEXSWITCHBOARD_RUN_LIVE_TESTS") != "1" ||
+            Environment.GetEnvironmentVariable("CODEXSWITCHBOARD_HOME") is not { Length: > 0 } testRoot ||
+            !Path.IsPathFullyQualified(testRoot) ||
+            string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(testRoot)),
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppPaths.DefaultRoot)), StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
         var resolver = new CodexRuntimeResolver();
         var runtime = resolver.ResolveCurrentRuntime();
 
@@ -91,7 +100,7 @@ public sealed class ForensicAccountActivityReproductionTests
         using var sandbox = ProfileSandbox.Create(paths.TempRoot, targetProfile.Id, authBytes, fs);
         _output.WriteLine($"SANDBOX_DIR = {sandbox.DirectoryPath}");
 
-        var client = new CodexAppServerClient(runtime.ExecutablePath, sandbox.DirectoryPath);
+        var client = ControlCenterAppServer.Create(runtime.ExecutablePath, sandbox.DirectoryPath);
         var sw = Stopwatch.StartNew();
 
         try

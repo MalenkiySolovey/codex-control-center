@@ -1,3 +1,5 @@
+using CodexSwitcher.Infra.Codex.Routing;
+using Codex.RuntimeKit.Configuration;
 using System;
 using System.Collections.Generic;
 using CodexSwitcher.Core.Common.Enums;
@@ -22,7 +24,7 @@ public sealed class CodexTargetEnvironmentProjectorTests
             ["model_context_window"] = "500000",
             ["model_catalog_json"] = "\"C:\\fake\\catalogs\\catalog-grok-4.7.json\""
         };
-        var ledger = new SwitchboardRoutingBaseline();
+        var ledger = new CodexRoutingBaseline();
 
         var plan = CodexTargetEnvironmentProjector.Project(target, rawKeys, ledger);
 
@@ -63,7 +65,7 @@ public sealed class CodexTargetEnvironmentProjectorTests
             ["model_provider"] = "\"openai\"",
             ["model"] = "\"gpt-5\""
         };
-        var ledger = new SwitchboardRoutingBaseline();
+        var ledger = new CodexRoutingBaseline();
 
         var plan = CodexTargetEnvironmentProjector.Project(target, rawKeys, ledger);
 
@@ -84,7 +86,7 @@ public sealed class CodexTargetEnvironmentProjectorTests
             ["model"] = "\"custom-model\"",
             ["model_context_window"] = "256000"
         };
-        var ledger = new SwitchboardRoutingBaseline
+        var ledger = new CodexRoutingBaseline
         {
             BaselineValues = new Dictionary<string, string?>
             {
@@ -109,7 +111,7 @@ public sealed class CodexTargetEnvironmentProjectorTests
         {
             ["model"] = "\"gpt-4o-edited-externally\""
         };
-        var ledger = new SwitchboardRoutingBaseline
+        var ledger = new CodexRoutingBaseline
         {
             LastAppliedValues = new Dictionary<string, string?>
             {
@@ -132,7 +134,7 @@ public sealed class CodexTargetEnvironmentProjectorTests
             ["model_provider"] = "\"switchboard_123\"",
             ["model_context_window"] = "500000"
         };
-        var ledger = new SwitchboardRoutingBaseline
+        var ledger = new CodexRoutingBaseline
         {
             BaselineValues = new Dictionary<string, string?>
             {
@@ -155,7 +157,7 @@ public sealed class CodexTargetEnvironmentProjectorTests
             ["model_provider"] = "\"switchboard_123\"",
             ["model_reasoning_effort"] = "\"xhigh\""
         };
-        var ledger = new SwitchboardRoutingBaseline
+        var ledger = new CodexRoutingBaseline
         {
             BaselineValues = new Dictionary<string, string?>
             {
@@ -178,7 +180,7 @@ public sealed class CodexTargetEnvironmentProjectorTests
             ["model_provider"] = "\"switchboard_123\"",
             ["model_context_window"] = "500000"
         };
-        var ledger = new SwitchboardRoutingBaseline
+        var ledger = new CodexRoutingBaseline
         {
             ManagedKeys = new Dictionary<string, ManagedKeyProvenance>
             {
@@ -209,7 +211,7 @@ public sealed class CodexTargetEnvironmentProjectorTests
             ["model_provider"] = "\"switchboard_123\"",
             ["model_context_window"] = "256000"
         };
-        var ledger = new SwitchboardRoutingBaseline
+        var ledger = new CodexRoutingBaseline
         {
             ManagedKeys = new Dictionary<string, ManagedKeyProvenance>
             {
@@ -240,7 +242,7 @@ public sealed class CodexTargetEnvironmentProjectorTests
             ["model_provider"] = "\"switchboard_123\"",
             ["model"] = "\"company-internal-foo\""
         };
-        var ledger = new SwitchboardRoutingBaseline
+        var ledger = new CodexRoutingBaseline
         {
             ManagedKeys = new Dictionary<string, ManagedKeyProvenance>
             {
@@ -270,7 +272,7 @@ public sealed class CodexTargetEnvironmentProjectorTests
         {
             ["model_context_window"] = "999999"
         };
-        var ledger = new SwitchboardRoutingBaseline
+        var ledger = new CodexRoutingBaseline
         {
             ManagedKeys = new Dictionary<string, ManagedKeyProvenance>
             {
@@ -292,7 +294,7 @@ public sealed class CodexTargetEnvironmentProjectorTests
     [Fact]
     public void PurgePoisonedBaselines_WithoutSwitchboardCatalog_NeverPurgesUserValues()
     {
-        var baseline = new SwitchboardRoutingBaseline
+        var baseline = new CodexRoutingBaseline
         {
             BaselineValues = new Dictionary<string, string?>
             {
@@ -302,7 +304,8 @@ public sealed class CodexTargetEnvironmentProjectorTests
             }
         };
 
-        var modified = baseline.PurgePoisonedBaselines();
+        var modified = baseline.PurgePoisonedBaselines(ControlCenterRoutingConfig.IsLegacyBaselineCatalog,
+            ControlCenterRoutingConfig.IsLegacyBaselineModel);
 
         Assert.False(modified);
         Assert.Equal("500000", baseline.BaselineValues["model_context_window"]);
@@ -313,7 +316,7 @@ public sealed class CodexTargetEnvironmentProjectorTests
     [Fact]
     public void PurgePoisonedBaselines_WithSwitchboardCatalogEvidence_PurgesContaminatedSnapshot()
     {
-        var baseline = new SwitchboardRoutingBaseline
+        var baseline = new CodexRoutingBaseline
         {
             BaselineValues = new Dictionary<string, string?>
             {
@@ -324,7 +327,8 @@ public sealed class CodexTargetEnvironmentProjectorTests
             }
         };
 
-        var modified = baseline.PurgePoisonedBaselines();
+        var modified = baseline.PurgePoisonedBaselines(ControlCenterRoutingConfig.IsLegacyBaselineCatalog,
+            ControlCenterRoutingConfig.IsLegacyBaselineModel);
 
         Assert.True(modified);
         Assert.False(baseline.BaselineValues.ContainsKey("model_catalog_json"));

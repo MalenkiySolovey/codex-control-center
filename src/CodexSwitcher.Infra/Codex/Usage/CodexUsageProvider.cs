@@ -1,3 +1,5 @@
+using Codex.RuntimeKit.AppServer.Usage;
+using Codex.RuntimeKit.AppServer;
 using CodexSwitcher.Core.Accounts.Contracts;
 using CodexSwitcher.Core.Accounts.Formatting;
 using CodexSwitcher.Core.Accounts.Models;
@@ -97,7 +99,7 @@ public sealed class CodexUsageProvider : ICodexUsageProvider
         _tempRoot = tempRoot;
         _codexExecutablePath = codexExecutablePath ?? CodexCliRunner.ResolveCodexPath();
         _registry = registry;
-        _clientFactory = clientFactory ?? ((exe, home) => new CodexAppServerClient(exe, home, _registry));
+        _clientFactory = clientFactory ?? ((exe, home) => ControlCenterAppServer.Create(exe, home, _registry));
         _timeout = timeout ?? TimeSpan.FromSeconds(25);
         _capabilityCache = capabilityCache ?? new CodexSwitcher.Core.Routing.Services.CodexCapabilityCache();
         _executablePathAccessor = executablePathAccessor;
@@ -287,7 +289,9 @@ public sealed class CodexUsageProvider : ICodexUsageProvider
                             _timeout,
                             cancellationToken).ConfigureAwait(false);
 
-                        activity = CodexUsageResponseParser.ParseAccountActivity(profileId, usageElement);
+                        var observedAt = DateTimeOffset.UtcNow;
+                        var activityObservation = CodexUsageResponseParser.ParseAccountActivity(usageElement);
+                        activity = new(profileId, observedAt, activityObservation.Summary, activityObservation.DailyBuckets);
                         if (activity != null)
                         {
                             if (activity.Summary == null && activity.DailyBuckets.Count == 0)
@@ -396,7 +400,7 @@ public sealed class CodexUsageProvider : ICodexUsageProvider
             {
                 try
                 {
-                    await client.StopAsync().ConfigureAwait(false);
+                    await client.StopAsync(CancellationToken.None).ConfigureAwait(false);
                     client.Dispose();
                 }
                 catch { }

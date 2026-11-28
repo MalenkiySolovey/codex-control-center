@@ -1,3 +1,4 @@
+using CodexSwitcher.Infra.Codex.Routing;
 using CodexSwitcher.Core.Tests.TestSupport;
 using Xunit;
 
@@ -15,7 +16,7 @@ public sealed class CodexActiveTargetResolverTests
         var configPath = Path.Combine(temp.Root, "config.toml");
         File.WriteAllText(configPath, "model_provider = \"openai\"\nmodel = \"gpt-5.3-codex\"");
 
-        var routingStore = new CodexRoutingConfigStore(_fs, paths);
+        var routingStore = ControlCenterRoutingConfig.Create(_fs, paths);
         var providerStore = new ApiProviderStore(_fs, paths.ApiProvidersPath);
         var resolver = new CodexActiveTargetResolver(routingStore, providerStore);
 
@@ -37,7 +38,7 @@ public sealed class CodexActiveTargetResolverTests
         var stableId = "switchboard_12345678abcd";
         File.WriteAllText(configPath, $"model_provider = \"{stableId}\"\n");
 
-        var routingStore = new CodexRoutingConfigStore(_fs, paths);
+        var routingStore = ControlCenterRoutingConfig.Create(_fs, paths);
         var providerStore = new ApiProviderStore(_fs, paths.ApiProvidersPath);
 
         var apiProfile = new ApiProviderProfile
@@ -65,7 +66,7 @@ public sealed class CodexActiveTargetResolverTests
         var configPath = Path.Combine(temp.Root, "config.toml");
         File.WriteAllText(configPath, "model_provider = \"company_internal\"\n");
 
-        var routingStore = new CodexRoutingConfigStore(_fs, paths);
+        var routingStore = ControlCenterRoutingConfig.Create(_fs, paths);
         var providerStore = new ApiProviderStore(_fs, paths.ApiProvidersPath);
         var resolver = new CodexActiveTargetResolver(routingStore, providerStore);
 

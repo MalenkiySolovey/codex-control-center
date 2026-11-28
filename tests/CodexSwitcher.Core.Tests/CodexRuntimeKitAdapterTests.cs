@@ -11,7 +11,7 @@ public sealed class CodexRuntimeKitAdapterTests
     {
         var registry = new FakeProcessRegistry();
 
-        var options = CodexAppServerClient.CreateRuntimeKitOptions(
+        var options = ControlCenterAppServer.CreateOptions(
             "C:\\Codex\\codex.exe",
             "C:\\Temp\\CodexHome",
             registry);

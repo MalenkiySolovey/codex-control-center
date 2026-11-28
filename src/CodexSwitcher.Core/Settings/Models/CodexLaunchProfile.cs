@@ -1,3 +1,4 @@
+using Codex.RuntimeKit.Lifecycle;
 namespace CodexSwitcher.Core.Settings.Models;
 
 /// <summary>Credential source used by an isolated Codex launch.</summary>
@@ -5,13 +6,6 @@ public enum CodexLaunchTargetKind
 {
     ChatGptAccount = 1,
     ApiProvider = 2,
-}
-
-/// <summary>Codex executable surface used by a launch profile.</summary>
-public enum CodexLaunchRuntimeKind
-{
-    Cli = 0,
-    Desktop = 1,
 }
 
 public static class CodexDesktopBalanceLaunchPolicy
@@ -45,27 +39,6 @@ public sealed class CodexLaunchProfile
     public string WorkingDirectory { get; set; } = string.Empty;
     public string Arguments { get; set; } = string.Empty;
     public DateTimeOffset CreatedAt { get; init; } = DateTimeOffset.UtcNow;
-}
-
-public enum CodexLaunchProfileSharingFailureReason
-{
-    ExistingProfileData,
-    WindowsLinkPermission,
-    MainStoragePathUnresolved,
-}
-
-public sealed class CodexLaunchProfileSharingException : InvalidOperationException
-{
-    public CodexLaunchProfileSharingFailureReason Reason { get; }
-
-    public CodexLaunchProfileSharingException(
-        CodexLaunchProfileSharingFailureReason reason,
-        string message,
-        Exception? innerException = null)
-        : base(message, innerException)
-    {
-        Reason = reason;
-    }
 }
 
 /// <summary>Read-only UI projection of one process launched and owned by Switchboard.</summary>

@@ -1,3 +1,4 @@
+using Codex.RuntimeKit.Configuration;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -44,7 +45,7 @@ args = [""server.py""]
         var configPath = Path.Combine(temp.Root, "config.toml");
         File.WriteAllText(configPath, InitialUserToml);
 
-        var store = new CodexRoutingConfigStore(_fs, paths);
+        var store = ControlCenterRoutingConfig.Create(_fs, paths);
 
         var providerA = new CodexProviderBlock(
             "switchboard_aaaa11112222", "Grok API", "https://api.x.ai/v1", "responses",
@@ -62,7 +63,7 @@ args = [""server.py""]
         var catalogPathA = Path.Combine(temp.Root, "catalogs", "catalog-grok.json");
 
         // 1. Switch to API A (Grok 500k)
-        store.ApplySwitchboardRouting(configPath, providerA, "grok-4.6", overridesA, catalogPathA);
+        store.ApplyManagedRouting(configPath, providerA, "grok-4.6", overridesA, catalogPathA);
 
         var contentA = File.ReadAllText(configPath);
         Assert.Contains(@"model_provider = ""switchboard_aaaa11112222""", contentA);
@@ -80,7 +81,7 @@ args = [""server.py""]
             "switchboard_bbbb22223333", "Default API", "https://api.example.com/v1", "responses",
             @"C:\broker.exe", new[] { "--key-id", "key-b" });
 
-        store.ApplySwitchboardRouting(configPath, providerB, "standard-model", modelOverrides: null, modelCatalogJson: null);
+        store.ApplyManagedRouting(configPath, providerB, "standard-model", modelOverrides: null, modelCatalogJson: null);
 
         var contentB = File.ReadAllText(configPath);
         Assert.Contains(@"model_provider = ""switchboard_bbbb22223333""", contentB);
@@ -107,7 +108,7 @@ args = [""server.py""]
         var configPath = Path.Combine(temp.Root, "config.toml");
         File.WriteAllText(configPath, InitialUserToml);
 
-        var store = new CodexRoutingConfigStore(_fs, paths);
+        var store = ControlCenterRoutingConfig.Create(_fs, paths);
 
         var providerA = new CodexProviderBlock(
             "switchboard_aaaa11112222", "Grok API", "https://api.x.ai/v1", "responses",
@@ -122,7 +123,7 @@ args = [""server.py""]
         var catalogPathA = Path.Combine(temp.Root, "catalogs", "catalog-grok.json");
 
         // Switch to API A
-        store.ApplySwitchboardRouting(configPath, providerA, "grok-4.6", overridesA, catalogPathA);
+        store.ApplyManagedRouting(configPath, providerA, "grok-4.6", overridesA, catalogPathA);
 
         // Switch back to ChatGPT (OpenAI)
         store.ReturnToOpenAi(configPath);
@@ -147,14 +148,14 @@ args = [""server.py""]
         var configPath = Path.Combine(temp.Root, "config.toml");
         File.WriteAllText(configPath, InitialUserToml);
 
-        var store = new CodexRoutingConfigStore(_fs, paths);
+        var store = ControlCenterRoutingConfig.Create(_fs, paths);
 
         var providerA = new CodexProviderBlock(
             "switchboard_aaaa11112222", "Grok API", "https://api.x.ai/v1", "responses",
             @"C:\broker.exe", new[] { "--key-id", "key-a" });
         var overridesA = new CodexModelOverrides { ContextWindowTokens = 500000 };
 
-        store.ApplySwitchboardRouting(configPath, providerA, "grok-4.6", overridesA, "C:\\catalog.json");
+        store.ApplyManagedRouting(configPath, providerA, "grok-4.6", overridesA, "C:\\catalog.json");
 
         // Switch to Provider C with 256k (no catalog needed)
         var providerC = new CodexProviderBlock(
@@ -162,7 +163,7 @@ args = [""server.py""]
             @"C:\broker.exe", new[] { "--key-id", "key-c" });
         var overridesC = new CodexModelOverrides { ContextWindowTokens = 256000 };
 
-        store.ApplySwitchboardRouting(configPath, providerC, "model-c", overridesC, modelCatalogJson: null);
+        store.ApplyManagedRouting(configPath, providerC, "model-c", overridesC, modelCatalogJson: null);
 
         var content = File.ReadAllText(configPath);
         Assert.Contains("model_context_window = 256000", content);
@@ -184,13 +185,13 @@ model_context_window = 128000
 ";
         File.WriteAllText(configPath, userTomlWithContext);
 
-        var store = new CodexRoutingConfigStore(_fs, paths);
+        var store = ControlCenterRoutingConfig.Create(_fs, paths);
         var provider = new CodexProviderBlock(
             "switchboard_aaaa11112222", "Grok API", "https://api.x.ai/v1", "responses",
             @"C:\broker.exe", new[] { "--key-id", "key-a" });
         var overrides = new CodexModelOverrides { ContextWindowTokens = 500000 };
 
-        store.ApplySwitchboardRouting(configPath, provider, "grok-4.6", overrides);
+        store.ApplyManagedRouting(configPath, provider, "grok-4.6", overrides);
 
         var contentDuring = File.ReadAllText(configPath);
         Assert.Contains("model_context_window = 500000", contentDuring);
@@ -211,7 +212,7 @@ model_context_window = 128000
         var configPath = Path.Combine(temp.Root, "config.toml");
         File.WriteAllText(configPath, InitialUserToml);
 
-        var store = new CodexRoutingConfigStore(_fs, paths);
+        var store = ControlCenterRoutingConfig.Create(_fs, paths);
 
         var provider = new CodexProviderBlock(
             "switchboard_123456789abc",
@@ -230,7 +231,7 @@ model_context_window = 128000
             QueryParams: new Dictionary<string, string> { ["api-version"] = "2024-02" },
             HttpHeaders: new Dictionary<string, string> { ["X-Custom-Client"] = "SwitchboardTest" });
 
-        store.ApplySwitchboardRouting(configPath, provider, "adv-model");
+        store.ApplyManagedRouting(configPath, provider, "adv-model");
 
         var content = File.ReadAllText(configPath);
         Assert.Contains("request_max_retries = 3", content);
@@ -246,7 +247,7 @@ model_context_window = 128000
 
         // Read routing state parses them back
         var state = store.ReadRoutingState(configPath);
-        Assert.True(state.SwitchboardProviders.TryGetValue("switchboard_123456789abc", out var parsed));
+        Assert.True(state.ManagedProviders.TryGetValue("switchboard_123456789abc", out var parsed));
         Assert.Equal(3UL, parsed.RequestMaxRetries);
         Assert.Equal(5UL, parsed.StreamMaxRetries);
         Assert.Equal(30000UL, parsed.StreamIdleTimeoutMs);

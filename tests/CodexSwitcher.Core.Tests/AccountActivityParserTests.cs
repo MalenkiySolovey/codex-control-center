@@ -1,3 +1,4 @@
+using Codex.RuntimeKit.AppServer.Usage;
 using System.Text.Json;
 
 namespace CodexSwitcher.Core.Tests;
@@ -27,7 +28,8 @@ public sealed class AccountActivityParserTests
         """;
 
         using var doc = JsonDocument.Parse(json);
-        var snapshot = CodexUsageResponseParser.ParseAccountActivity(_profileId, doc.RootElement, _now);
+        var activity = CodexUsageResponseParser.ParseAccountActivity(doc.RootElement);
+        var snapshot = new AccountActivitySnapshot(_profileId, _now, activity.Summary, activity.DailyBuckets);
 
         Assert.Equal(_profileId, snapshot.ProfileId);
         Assert.Equal(_now, snapshot.ObservedAt);
@@ -61,7 +63,8 @@ public sealed class AccountActivityParserTests
         """;
 
         using var doc = JsonDocument.Parse(json);
-        var snapshot = CodexUsageResponseParser.ParseAccountActivity(_profileId, doc.RootElement, _now);
+        var activity = CodexUsageResponseParser.ParseAccountActivity(doc.RootElement);
+        var snapshot = new AccountActivitySnapshot(_profileId, _now, activity.Summary, activity.DailyBuckets);
 
         Assert.NotNull(snapshot.Summary);
         Assert.Null(snapshot.Summary.LifetimeTokens);
@@ -82,7 +85,8 @@ public sealed class AccountActivityParserTests
         """;
 
         using var doc = JsonDocument.Parse(json);
-        var snapshot = CodexUsageResponseParser.ParseAccountActivity(_profileId, doc.RootElement, _now);
+        var activity = CodexUsageResponseParser.ParseAccountActivity(doc.RootElement);
+        var snapshot = new AccountActivitySnapshot(_profileId, _now, activity.Summary, activity.DailyBuckets);
 
         Assert.NotNull(snapshot.Summary);
         Assert.Equal(500L, snapshot.Summary.LifetimeTokens);
@@ -100,7 +104,8 @@ public sealed class AccountActivityParserTests
         """;
 
         using var doc = JsonDocument.Parse(json);
-        var snapshot = CodexUsageResponseParser.ParseAccountActivity(_profileId, doc.RootElement, _now);
+        var activity = CodexUsageResponseParser.ParseAccountActivity(doc.RootElement);
+        var snapshot = new AccountActivitySnapshot(_profileId, _now, activity.Summary, activity.DailyBuckets);
 
         Assert.Empty(snapshot.DailyBuckets);
     }
@@ -123,7 +128,8 @@ public sealed class AccountActivityParserTests
         """;
 
         using var doc = JsonDocument.Parse(json);
-        var snapshot = CodexUsageResponseParser.ParseAccountActivity(_profileId, doc.RootElement, _now);
+        var activity = CodexUsageResponseParser.ParseAccountActivity(doc.RootElement);
+        var snapshot = new AccountActivitySnapshot(_profileId, _now, activity.Summary, activity.DailyBuckets);
 
         Assert.NotNull(snapshot.Summary);
         Assert.Equal(1000L, snapshot.Summary.LifetimeTokens);
@@ -145,7 +151,8 @@ public sealed class AccountActivityParserTests
         """;
 
         using var doc = JsonDocument.Parse(json);
-        var snapshot = CodexUsageResponseParser.ParseAccountActivity(_profileId, doc.RootElement, _now);
+        var activity = CodexUsageResponseParser.ParseAccountActivity(doc.RootElement);
+        var snapshot = new AccountActivitySnapshot(_profileId, _now, activity.Summary, activity.DailyBuckets);
 
         Assert.NotNull(snapshot.Summary);
         Assert.Null(snapshot.Summary.LifetimeTokens);
@@ -165,7 +172,8 @@ public sealed class AccountActivityParserTests
         """;
 
         using var doc = JsonDocument.Parse(json);
-        var snapshot = CodexUsageResponseParser.ParseAccountActivity(_profileId, doc.RootElement, _now);
+        var activity = CodexUsageResponseParser.ParseAccountActivity(doc.RootElement);
+        var snapshot = new AccountActivitySnapshot(_profileId, _now, activity.Summary, activity.DailyBuckets);
 
         Assert.Single(snapshot.DailyBuckets);
         Assert.Equal("invalid-date-format", snapshot.DailyBuckets[0].StartDateRaw);
@@ -188,7 +196,8 @@ public sealed class AccountActivityParserTests
         """;
 
         using var doc = JsonDocument.Parse(json);
-        var snapshot = CodexUsageResponseParser.ParseAccountActivity(_profileId, doc.RootElement, _now);
+        var activity = CodexUsageResponseParser.ParseAccountActivity(doc.RootElement);
+        var snapshot = new AccountActivitySnapshot(_profileId, _now, activity.Summary, activity.DailyBuckets);
 
         Assert.NotNull(snapshot.Summary);
         Assert.Equal(9_000_000_000_000_000_000L, snapshot.Summary.LifetimeTokens);
@@ -207,7 +216,8 @@ public sealed class AccountActivityParserTests
         """;
 
         using var doc = JsonDocument.Parse(json);
-        var snapshot = CodexUsageResponseParser.ParseAccountActivity(_profileId, doc.RootElement, _now);
+        var activity = CodexUsageResponseParser.ParseAccountActivity(doc.RootElement);
+        var snapshot = new AccountActivitySnapshot(_profileId, _now, activity.Summary, activity.DailyBuckets);
 
         Assert.Single(snapshot.DailyBuckets);
         Assert.Equal(0L, snapshot.DailyBuckets[0].Tokens);
@@ -227,7 +237,8 @@ public sealed class AccountActivityParserTests
         """;
 
         using var doc = JsonDocument.Parse(json);
-        var snapshot = CodexUsageResponseParser.ParseAccountActivity(_profileId, doc.RootElement, _now);
+        var activity = CodexUsageResponseParser.ParseAccountActivity(doc.RootElement);
+        var snapshot = new AccountActivitySnapshot(_profileId, _now, activity.Summary, activity.DailyBuckets);
 
         Assert.Equal(3, snapshot.DailyBuckets.Count);
         Assert.Equal("2026-08-05", snapshot.DailyBuckets[0].StartDateRaw);
@@ -248,7 +259,8 @@ public sealed class AccountActivityParserTests
         """;
 
         using var doc = JsonDocument.Parse(json);
-        var snapshot = CodexUsageResponseParser.ParseAccountActivity(_profileId, doc.RootElement, _now);
+        var activity = CodexUsageResponseParser.ParseAccountActivity(doc.RootElement);
+        var snapshot = new AccountActivitySnapshot(_profileId, _now, activity.Summary, activity.DailyBuckets);
 
         Assert.Equal(2, snapshot.DailyBuckets.Count);
         Assert.Equal("2026-08-10", snapshot.DailyBuckets[0].StartDateRaw);
@@ -274,7 +286,8 @@ public sealed class AccountActivityParserTests
         """;
 
         using var doc = JsonDocument.Parse(json);
-        var snapshot = CodexUsageResponseParser.ParseAccountActivity(_profileId, doc.RootElement, _now);
+        var activity = CodexUsageResponseParser.ParseAccountActivity(doc.RootElement);
+        var snapshot = new AccountActivitySnapshot(_profileId, _now, activity.Summary, activity.DailyBuckets);
 
         Assert.NotNull(snapshot.Summary);
         Assert.Equal(10000L, snapshot.Summary.LifetimeTokens);
@@ -294,7 +307,8 @@ public sealed class AccountActivityParserTests
         """;
 
         using var doc = JsonDocument.Parse(json);
-        var snapshot = CodexUsageResponseParser.ParseAccountActivity(_profileId, doc.RootElement, _now);
+        var activity = CodexUsageResponseParser.ParseAccountActivity(doc.RootElement);
+        var snapshot = new AccountActivitySnapshot(_profileId, _now, activity.Summary, activity.DailyBuckets);
 
         Assert.Single(snapshot.DailyBuckets);
         Assert.Equal("2026-08-01", snapshot.DailyBuckets[0].StartDateRaw);
@@ -314,7 +328,8 @@ public sealed class AccountActivityParserTests
         """;
 
         using var doc = JsonDocument.Parse(json);
-        var snapshot = CodexUsageResponseParser.ParseAccountActivity(_profileId, doc.RootElement, _now);
+        var activity = CodexUsageResponseParser.ParseAccountActivity(doc.RootElement);
+        var snapshot = new AccountActivitySnapshot(_profileId, _now, activity.Summary, activity.DailyBuckets);
 
         // Gap between 07-01 and 07-05 is NOT filled with 07-02, 07-03, 07-04
         Assert.Equal(2, snapshot.DailyBuckets.Count);
@@ -334,7 +349,8 @@ public sealed class AccountActivityParserTests
         """;
 
         using var doc = JsonDocument.Parse(json);
-        var snapshot = CodexUsageResponseParser.ParseAccountActivity(_profileId, doc.RootElement, _now);
+        var activity = CodexUsageResponseParser.ParseAccountActivity(doc.RootElement);
+        var snapshot = new AccountActivitySnapshot(_profileId, _now, activity.Summary, activity.DailyBuckets);
 
         Assert.Equal("2026-07-11", snapshot.DailyBuckets[0].StartDateRaw);
     }

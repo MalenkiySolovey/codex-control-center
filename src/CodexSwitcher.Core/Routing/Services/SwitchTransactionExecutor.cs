@@ -1,3 +1,4 @@
+using Codex.RuntimeKit.Configuration;
 using System.Security.Cryptography;
 using System.Text.Json;
 using CodexSwitcher.Core.Accounts.Formatting;
@@ -463,10 +464,9 @@ public sealed class SwitchTransactionExecutor : ISwitchTransactionExecutor
                 transport?.QueryParams,
                 transport?.HttpHeaders,
                 transport?.EnvHttpHeaders,
-                transport?.ResponsesPolicy ?? ResponsesCompatibilityPolicy.Auto,
-                toolPolicy);
+                new CodexConfigToolOptions(toolPolicy.AllowHostedWebSearch, toolPolicy.AllowMultiAgent));
 
-            _routingConfig.ApplySwitchboardRouting(_paths.ConfigTomlPath, providerBlock, model, targetProfile.ModelOverrides, modelCatalogJson);
+            _routingConfig.ApplyManagedRouting(_paths.ConfigTomlPath, providerBlock, model, targetProfile.ModelOverrides, modelCatalogJson);
             try
             {
                 var validProviderIds = new HashSet<string>(_apiProviderStore.GetAll().Select(p => p.StableCodexProviderId), StringComparer.OrdinalIgnoreCase);

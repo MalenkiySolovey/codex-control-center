@@ -1,3 +1,4 @@
+using Codex.RuntimeKit.AppServer;
 using System.Text;
 using System.Text.Json;
 using CodexSwitcher.Core.Tests.TestSupport;
@@ -9,6 +10,8 @@ public sealed class CodexUsageProviderTests
 {
     private sealed class FakeAppServerClient : ICodexAppServerClient
     {
+        public event EventHandler<AppServerEventReceivedEventArgs>? EventReceived { add { } remove { } }
+        public event EventHandler<AppServerProcessExitedEventArgs>? ProcessExited { add { } remove { } }
         public bool IsRunning { get; private set; }
         public bool StartCalled { get; private set; }
         public bool StopCalled { get; private set; }
@@ -44,7 +47,7 @@ public sealed class CodexUsageProviderTests
             return Task.CompletedTask;
         }
 
-        public Task StopAsync()
+        public Task StopAsync(CancellationToken cancellationToken = default)
         {
             StopCalled = true;
             IsRunning = false;

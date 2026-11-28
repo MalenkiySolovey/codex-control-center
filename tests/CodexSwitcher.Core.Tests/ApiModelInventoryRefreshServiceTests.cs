@@ -1,3 +1,4 @@
+using Codex.RuntimeKit.Configuration;
 using System.Text.Json;
 using CodexSwitcher.Core.Tests.TestSupport;
 using Xunit;
@@ -178,13 +179,13 @@ public sealed class ApiModelInventoryRefreshServiceTests
         public CodexRoutingState State { get; set; } =
             new(null, null, new Dictionary<string, CodexProviderBlock>(), "initial");
 
-        public int ApplySwitchboardRoutingCalls { get; private set; }
+        public int ApplyManagedRoutingCalls { get; private set; }
 
         public string ComputeFingerprint(string configTomlPath) => State.Fingerprint;
 
         public CodexRoutingState ReadRoutingState(string configTomlPath) => State;
 
-        public string ApplySwitchboardRouting(
+        public string ApplyManagedRouting(
             string configTomlPath,
             CodexProviderBlock providerBlock,
             string model,
@@ -192,7 +193,7 @@ public sealed class ApiModelInventoryRefreshServiceTests
             string? modelCatalogJson = null,
             string? expectedFingerprint = null)
         {
-            ApplySwitchboardRoutingCalls++;
+            ApplyManagedRoutingCalls++;
             State = new CodexRoutingState(
                 providerBlock.ProviderId,
                 model,
@@ -555,7 +556,7 @@ public sealed class ApiModelInventoryRefreshServiceTests
         Assert.Equal(1, result.ModelsAdded);
         Assert.Equal(1, result.ManualModelsPreserved);
         Assert.Equal(0, switches.ApiSwitchCalls);
-        Assert.Equal(0, routing.ApplySwitchboardRoutingCalls);
+        Assert.Equal(0, routing.ApplyManagedRoutingCalls);
         Assert.Equal(1, catalogs.ProfileCatalogCalls);
 
         // Simulates a process restart: only serialized profile data survives.
@@ -660,7 +661,7 @@ public sealed class ApiModelInventoryRefreshServiceTests
         Assert.False(result.RuntimeRestarted);
         Assert.Equal(ModelCatalogVerificationStatus.NotRequired, result.VerificationStatus);
         Assert.Equal(0, switches.ApiSwitchCalls);
-        Assert.Equal(0, routing.ApplySwitchboardRoutingCalls);
+        Assert.Equal(0, routing.ApplyManagedRoutingCalls);
         Assert.Equal(unchanged, routing.State);
         Assert.Equal(1, catalogs.ProfileCatalogCalls);
         Assert.Equal(profile.Id, catalogs.LastProfile!.Id);

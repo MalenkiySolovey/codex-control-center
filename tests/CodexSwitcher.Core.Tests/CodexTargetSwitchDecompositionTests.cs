@@ -1,3 +1,5 @@
+using CodexSwitcher.Infra.Codex.Routing;
+using Codex.RuntimeKit.Configuration;
 using System.Security.Cryptography;
 using System.Text.Json;
 using CodexSwitcher.Core.Accounts.Models;
@@ -54,7 +56,7 @@ public sealed class CodexTargetSwitchDecompositionTests
             Registry = new AccountRegistry(ProfileStore, Clock, Audit);
             SecretStore = new ApiKeySecretStore(protector, Fs, Paths.ApiKeysDir);
             ApiStore = new ApiProviderStore(Fs, Paths.ApiProvidersPath, SecretStore);
-            RoutingStore = new CodexRoutingConfigStore(Fs, Paths);
+            RoutingStore = ControlCenterRoutingConfig.Create(Fs, Paths);
             BrokerInstaller = new KeyBrokerInstaller(Paths, Fs, brokerExe);
             CatalogService = new CodexModelCatalogService(Fs, Paths);
 

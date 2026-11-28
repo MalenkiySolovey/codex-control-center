@@ -1,3 +1,4 @@
+using Codex.RuntimeKit.AppServer;
 using CodexSwitcher.Core.Accounts.Contracts;
 using CodexSwitcher.Core.Accounts.Formatting;
 using CodexSwitcher.Core.Accounts.Models;
@@ -62,8 +63,6 @@ public sealed class CodexCliRunner : ICodexCli
 {
     private enum Launcher { Executable, Cmd, PowerShell }
 
-    internal static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-
     private readonly string? _resolvedPath;
     private readonly Launcher _launcher;
     private readonly ISwitchboardCodexProcessRegistry? _registry;
@@ -89,25 +88,16 @@ public sealed class CodexCliRunner : ICodexCli
         if (_resolvedPath is null)
             throw new InvalidOperationException("codex não encontrado no PATH");
 
-        var psi = new ProcessStartInfo
+        var launcher = new ProcessStartInfo();
+        ApplyLauncher(launcher);
+        var options = ControlCenterAppServer.CreateOptions(launcher.FileName, codexHome, _registry) with
         {
-            UseShellExecute = false,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true,
-            WorkingDirectory = codexHome,
-            StandardOutputEncoding = Utf8NoBom,
-            StandardErrorEncoding = Utf8NoBom,
-            StandardInputEncoding = Utf8NoBom,
+            ExecutableArgumentPrefix = launcher.ArgumentList.ToArray(),
+            ClientInfo = new AppServerClientInfo("CodexSwitcher", "Codex Switchboard", "1.0.0"),
+            ExplicitStdioListener = false,
+            AllowNonJsonOutput = true,
         };
-        ApplyLauncher(psi);
-        psi.ArgumentList.Add("app-server");
-        // CODEX_HOME somente no filho (ponto 7); o app-server escreve o auth.json aqui ao concluir.
-        psi.Environment["CODEX_HOME"] = codexHome;
-
-        return await CodexAppServerLoginSession.StartAsync(psi, codexHome, cancellationToken, _registry)
-            .ConfigureAwait(false);
+        return await CodexAppServerLoginSession.StartAsync(options, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Define FileName + argumentos iniciais conforme o wrapper (exe/cmd/ps1) do codex.</summary>

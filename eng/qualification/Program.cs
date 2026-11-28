@@ -1,3 +1,4 @@
+using Codex.RuntimeKit.AppServer;
 using CodexSwitcher.Core.Common.Enums;
 using CodexSwitcher.Core.Common.Storage;
 using CodexSwitcher.Core.Providers.Models;
@@ -74,7 +75,7 @@ internal static class ContinueChatQualification
             return 2;
         }
 
-        var routing = new CodexRoutingConfigStore(fs, paths);
+        var routing = ControlCenterRoutingConfig.Create(fs, paths);
         var active = routing.ReadRoutingState(paths.Codex.ConfigTomlPath);
         if (!string.Equals(active.ModelProvider, profile.StableCodexProviderId, StringComparison.Ordinal) ||
             !string.Equals(active.Model, targetModel, StringComparison.Ordinal) ||
@@ -154,7 +155,7 @@ internal static class ContinueChatQualification
             Console.WriteLine($"MODEL_LIST_VERIFIED={string.Join(",", catalogVerification.ObservedModels)}");
 
             Task<ICodexAppServerClient> CreateClientAsync() => Task.FromResult<ICodexAppServerClient>(
-                new CodexAppServerClient(runtime.ExecutablePath, paths.Codex.CodexHome, registry));
+                ControlCenterAppServer.Create(runtime.ExecutablePath, paths.Codex.CodexHome, registry));
 
             var handoff = new CodexThreadHandoffService(CreateClientAsync);
             var fork = await handoff.ForkThreadAsync(

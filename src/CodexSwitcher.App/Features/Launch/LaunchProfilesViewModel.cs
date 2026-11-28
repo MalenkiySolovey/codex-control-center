@@ -1,3 +1,4 @@
+using Codex.RuntimeKit.Lifecycle;
 using System.Collections.ObjectModel;
 using CodexSwitcher.App.Dialogs;
 using CodexSwitcher.App.Localization;

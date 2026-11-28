@@ -98,7 +98,7 @@ public static class Program
     public static void Main(string[] args)
     {
         CommandLineArgs = args ?? [];
-        if (CodexDesktopExitSupervisor.TryRun(CommandLineArgs))
+        if (CodexLaunchService.DesktopExitSupervisor.TryRun(CommandLineArgs))
         {
             return;
         }

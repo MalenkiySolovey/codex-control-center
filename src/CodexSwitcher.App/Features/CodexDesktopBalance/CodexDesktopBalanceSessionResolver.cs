@@ -1,3 +1,5 @@
+using Codex.RuntimeKit.Lifecycle;
+using Codex.RuntimeKit.Configuration;
 using CodexSwitcher.Core.Providers.Models;
 using CodexSwitcher.Core.Routing.Contracts;
 using CodexSwitcher.Core.Settings.Models;
@@ -87,7 +89,7 @@ public static class CodexDesktopBalanceSessionResolver
             return false;
         }
 
-        var matchingBlocks = activeRouting.SwitchboardProviders
+        var matchingBlocks = activeRouting.ManagedProviders
             .Where(pair => string.Equals(pair.Key, activeProviderId, StringComparison.OrdinalIgnoreCase) &&
                            string.Equals(pair.Value.ProviderId, activeProviderId, StringComparison.OrdinalIgnoreCase))
             .Take(2)

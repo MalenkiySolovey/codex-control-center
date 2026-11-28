@@ -1,3 +1,4 @@
+using Codex.RuntimeKit.Configuration;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -76,7 +77,7 @@ public sealed class ThirdPartyResponsesToolCompatibilityTests
             ProfileStore = new ProfileStore(Fs, Paths.ProfilesPath);
             SecretStore = new ApiKeySecretStore(protector, Fs, Paths.ApiKeysDir);
             ApiStore = new ApiProviderStore(Fs, Paths.ApiProvidersPath, SecretStore);
-            RoutingStore = new CodexRoutingConfigStore(Fs, Paths);
+            RoutingStore = ControlCenterRoutingConfig.Create(Fs, Paths);
             BrokerInstaller = new KeyBrokerInstaller(Paths, Fs, brokerExe);
             CatalogService = new CodexModelCatalogService(Fs, Paths);
 
@@ -192,9 +193,8 @@ public sealed class ThirdPartyResponsesToolCompatibilityTests
             WireApi: "responses",
             BrokerCommand: "broker",
             BrokerArgs: Array.Empty<string>(),
-            ResponsesPolicy: ResponsesCompatibilityPolicy.StandardResponses,
-            ToolPolicy: toolPolicy);
-        env.RoutingStore.ApplySwitchboardRouting(env.Paths.Codex.ConfigTomlPath, block, "grok-4.6");
+            ToolPolicy: new CodexConfigToolOptions(toolPolicy.AllowHostedWebSearch, toolPolicy.AllowMultiAgent));
+        env.RoutingStore.ApplyManagedRouting(env.Paths.Codex.ConfigTomlPath, block, "grok-4.6");
 
         var configToml = env.Fs.ReadAllText(env.Paths.Codex.ConfigTomlPath);
         Assert.DoesNotContain("tool_search = false", configToml);
@@ -221,9 +221,8 @@ public sealed class ThirdPartyResponsesToolCompatibilityTests
             WireApi: "responses",
             BrokerCommand: "broker",
             BrokerArgs: Array.Empty<string>(),
-            ResponsesPolicy: ResponsesCompatibilityPolicy.StandardResponses,
-            ToolPolicy: toolPolicy);
-        env.RoutingStore.ApplySwitchboardRouting(env.Paths.Codex.ConfigTomlPath, block, "grok-4.6");
+            ToolPolicy: new CodexConfigToolOptions(toolPolicy.AllowHostedWebSearch, toolPolicy.AllowMultiAgent));
+        env.RoutingStore.ApplyManagedRouting(env.Paths.Codex.ConfigTomlPath, block, "grok-4.6");
 
         var configToml = env.Fs.ReadAllText(env.Paths.Codex.ConfigTomlPath);
         Assert.Contains("web_search = \"disabled\"", configToml);
@@ -315,9 +314,8 @@ public sealed class ThirdPartyResponsesToolCompatibilityTests
             BrokerCommand: "broker",
             BrokerArgs: Array.Empty<string>(),
             SupportsStandaloneWebSearch: true,
-            ResponsesPolicy: ResponsesCompatibilityPolicy.StandardResponses,
-            ToolPolicy: toolPolicy);
-        env.RoutingStore.ApplySwitchboardRouting(env.Paths.Codex.ConfigTomlPath, block, "grok-4.6");
+            ToolPolicy: new CodexConfigToolOptions(toolPolicy.AllowHostedWebSearch, toolPolicy.AllowMultiAgent));
+        env.RoutingStore.ApplyManagedRouting(env.Paths.Codex.ConfigTomlPath, block, "grok-4.6");
 
         var configToml = env.Fs.ReadAllText(env.Paths.Codex.ConfigTomlPath);
         Assert.Contains("web_search = \"disabled\"", configToml);
@@ -471,9 +469,8 @@ public sealed class ThirdPartyResponsesToolCompatibilityTests
             WireApi: "responses",
             BrokerCommand: "broker",
             BrokerArgs: Array.Empty<string>(),
-            ResponsesPolicy: ResponsesCompatibilityPolicy.StandardResponses,
-            ToolPolicy: toolPolicy);
-        env.RoutingStore.ApplySwitchboardRouting(env.Paths.Codex.ConfigTomlPath, block, "grok-4.6");
+            ToolPolicy: new CodexConfigToolOptions(toolPolicy.AllowHostedWebSearch, toolPolicy.AllowMultiAgent));
+        env.RoutingStore.ApplyManagedRouting(env.Paths.Codex.ConfigTomlPath, block, "grok-4.6");
 
         var intermediate = env.Fs.ReadAllText(env.Paths.Codex.ConfigTomlPath);
         Assert.Contains("web_search = \"disabled\"", intermediate);

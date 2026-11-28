@@ -1,3 +1,4 @@
+using CodexSwitcher.Infra.Codex.Routing;
 using System.Diagnostics;
 using CodexSwitcher.Core.Tests.TestSupport;
 using Xunit;
@@ -24,7 +25,7 @@ public sealed class SecretLeakRegressionTests
 
         var secretStore = new ApiKeySecretStore(_protector, _fs, paths.ApiKeysDir);
         var apiStore = new ApiProviderStore(_fs, paths.ApiProvidersPath, secretStore);
-        var routingStore = new CodexRoutingConfigStore(_fs, paths);
+        var routingStore = ControlCenterRoutingConfig.Create(_fs, paths);
         var brokerInstaller = new KeyBrokerInstaller(paths, _fs, brokerExe);
         var modelCatalogService = new CodexModelCatalogService(_fs, paths);
         var processManager = new FakeProcessManager();

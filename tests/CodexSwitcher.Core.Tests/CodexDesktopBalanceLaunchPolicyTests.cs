@@ -1,3 +1,4 @@
+using Codex.RuntimeKit.Lifecycle;
 using CodexSwitcher.Core.Settings.Models;
 
 namespace CodexSwitcher.Core.Tests;

@@ -1,3 +1,4 @@
+using Codex.RuntimeKit.AppServer;
 using System.Text.Json;
 using Xunit;
 
@@ -7,6 +8,8 @@ public sealed class CodexThreadHandoffServiceTests
 {
     private sealed class FakeAppServerClient : ICodexAppServerClient
     {
+        public event EventHandler<AppServerEventReceivedEventArgs>? EventReceived { add { } remove { } }
+        public event EventHandler<AppServerProcessExitedEventArgs>? ProcessExited { add { } remove { } }
         public bool IsRunning { get; set; } = true;
         public List<(string Method, object? Parameters)> Requests { get; } = [];
 
@@ -26,7 +29,7 @@ public sealed class CodexThreadHandoffServiceTests
 
         public Task NotifyAsync(string method, object? parameters = null, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task StartAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task StopAsync() => Task.CompletedTask;
+        public Task StopAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
         public void Dispose() { }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }

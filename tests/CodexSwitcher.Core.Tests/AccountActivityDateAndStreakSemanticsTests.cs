@@ -1,3 +1,4 @@
+using Codex.RuntimeKit.AppServer.Usage;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -90,7 +91,8 @@ public sealed class AccountActivityDateAndStreakSemanticsTests
         var observedTime = new DateTimeOffset(2026, 9, 23, 1, 0, 0, offset);
 
         using var doc = JsonDocument.Parse(json);
-        var snapshot = CodexUsageResponseParser.ParseAccountActivity(_profileId, doc.RootElement, observedTime);
+        var activity = CodexUsageResponseParser.ParseAccountActivity(doc.RootElement);
+        var snapshot = new AccountActivitySnapshot(_profileId, observedTime, activity.Summary, activity.DailyBuckets);
 
         Assert.Single(snapshot.DailyBuckets);
         var bucket = snapshot.DailyBuckets[0];

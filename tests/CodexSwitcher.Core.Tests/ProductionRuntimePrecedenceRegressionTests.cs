@@ -1,3 +1,4 @@
+using Codex.RuntimeKit.AppServer;
 using System;
 using System.IO;
 using System.Text.Json;
@@ -19,6 +20,8 @@ public sealed class ProductionRuntimePrecedenceRegressionTests
 {
     private sealed class MockAppServerClient : ICodexAppServerClient
     {
+        public event EventHandler<AppServerEventReceivedEventArgs>? EventReceived { add { } remove { } }
+        public event EventHandler<AppServerProcessExitedEventArgs>? ProcessExited { add { } remove { } }
         public bool IsRunning { get; set; } = true;
         public Task<JsonElement> RequestAsync(string method, object? parameters = null, TimeSpan? timeout = null, System.Threading.CancellationToken cancellationToken = default)
         {
@@ -40,7 +43,7 @@ public sealed class ProductionRuntimePrecedenceRegressionTests
         }
         public Task NotifyAsync(string method, object? parameters = null, System.Threading.CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task StartAsync(System.Threading.CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task StopAsync() => Task.CompletedTask;
+        public Task StopAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
         public void Dispose() { }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }

@@ -10,15 +10,23 @@
       },
       "Codex.RuntimeKit": {
         "type": "Direct",
-        "requested": "[0.1.0-preview.4, )",
-        "resolved": "0.1.0-preview.4",
-        "contentHash": "kREPKBd0YC/kKqtKiyDS87jUY0MwgPP+7eBaLU4GInscwoncHC1ySovEYO6aJ0rIzVpzCbTqzb7noDukjYQrOQ=="
+        "requested": "[0.1.0-preview.5, )",
+        "resolved": "0.1.0-preview.5",
+        "contentHash": "WGNEZ+YhfpV2VKoJ1ij5+VmT7rqEQQyfwdad6shUcK+uxWNRmu7uRHbePiXN/MJX39lZXINB90yRgCGAAMnXSw==",
+        "dependencies": {
+          "Esprima": "3.0.6"
+        }
       },
       "Llm.ProviderKit": {
         "type": "Direct",
         "requested": "[0.1.0-preview.7, )",
         "resolved": "0.1.0-preview.7",
         "contentHash": "Mk4TzoswUGDd5S0sqwyllGVD1Rz/w6N+gi8zWOMB05P+9vkGmuhwiwVR6Jj8xpmq8sHcCa0cAFTojiwhu8+NLw=="
+      },
+      "Esprima": {
+        "type": "Transitive",
+        "resolved": "3.0.6",
+        "contentHash": "TpN21y4Ze2oOFcZGwn5LHDcrht5ORvHXh4okmOfOdNptoVK5v1GBKyN/7BZk5vg+y/om6ytdWgZ1LtQpCQd7RA=="
       }
     }
   }

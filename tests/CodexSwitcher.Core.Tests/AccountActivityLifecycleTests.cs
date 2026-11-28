@@ -1,3 +1,5 @@
+using Codex.RuntimeKit.AppServer.Usage;
+using Codex.RuntimeKit.AppServer;
 using System.Text.Json;
 using CodexSwitcher.Core.Tests.TestSupport;
 
@@ -316,6 +318,8 @@ public sealed class AccountActivityLifecycleTests : IDisposable
 
     private sealed class MockClientLifecycle : ICodexAppServerClient
     {
+        public event EventHandler<AppServerEventReceivedEventArgs>? EventReceived { add { } remove { } }
+        public event EventHandler<AppServerProcessExitedEventArgs>? ProcessExited { add { } remove { } }
         private readonly bool _failRateLimits;
         private readonly bool _failUsage;
 
@@ -365,7 +369,7 @@ public sealed class AccountActivityLifecycleTests : IDisposable
             return Task.CompletedTask;
         }
 
-        public Task StopAsync() => Task.CompletedTask;
+        public Task StopAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         public void Dispose() { }
     }

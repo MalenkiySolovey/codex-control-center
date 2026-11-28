@@ -1,3 +1,5 @@
+using CodexSwitcher.Infra.Codex.Routing;
+using Codex.RuntimeKit.Configuration;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -62,7 +64,7 @@ public sealed class ApiProviderSwitchingRegressionTests
             ProfileStore = new ProfileStore(Fs, Paths.ProfilesPath);
             SecretStore = new ApiKeySecretStore(protector, Fs, Paths.ApiKeysDir);
             ApiStore = new ApiProviderStore(Fs, Paths.ApiProvidersPath, SecretStore);
-            RoutingStore = new CodexRoutingConfigStore(Fs, Paths);
+            RoutingStore = ControlCenterRoutingConfig.Create(Fs, Paths);
             BrokerInstaller = new KeyBrokerInstaller(Paths, Fs, brokerExe);
             CatalogService = new CodexModelCatalogService(Fs, Paths);
 
@@ -971,7 +973,7 @@ public sealed class ApiProviderSwitchingRegressionTests
 
         // Simulate app restart: fresh store instances from disk
         var freshApiStore = new ApiProviderStore(env.Fs, env.Paths.ApiProvidersPath, env.SecretStore);
-        var freshRoutingStore = new CodexRoutingConfigStore(env.Fs, env.Paths);
+        var freshRoutingStore = ControlCenterRoutingConfig.Create(env.Fs, env.Paths);
 
         var restoredRouting = freshRoutingStore.ReadRoutingState(env.Paths.Codex.ConfigTomlPath);
         Assert.Equal(profile.StableCodexProviderId, restoredRouting.ModelProvider);

@@ -1,3 +1,4 @@
+using Codex.RuntimeKit.Configuration;
 using CodexSwitcher.App.Dialogs;
 using CodexSwitcher.App.Dialogs.Accounts;
 using CodexSwitcher.App.Dialogs.Common;
@@ -102,7 +103,7 @@ public static class ServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(paths);
 
-        services.AddSingleton<ICodexConfigStore, ConfigTomlStore>();
+        services.AddSingleton<ICodexConfigStore>(sp => new ConfigTomlStore(sp.GetRequiredService<IFileSystem>()));
         services.AddSingleton(sp => new SettingsStore(sp.GetRequiredService<IFileSystem>(), paths.SettingsPath));
         services.AddSingleton<ISettingsStore>(sp => sp.GetRequiredService<SettingsStore>());
         services.AddSingleton(sp => sp.GetRequiredService<SettingsStore>().Load());
@@ -176,7 +177,7 @@ public static class ServiceCollectionExtensions
                 var codexPath = !string.IsNullOrWhiteSpace(runtime?.ExecutablePath)
                     ? runtime.ExecutablePath
                     : (!string.IsNullOrWhiteSpace(settings.CodexExecutablePathOverride) ? settings.CodexExecutablePathOverride : "codex");
-                var client = new CodexAppServerClient(codexPath, p.Codex.CodexHome);
+                var client = ControlCenterAppServer.Create(codexPath, p.Codex.CodexHome);
                 await client.StartAsync();
                 return client;
             }, sp.GetService<IAuditLog>());
@@ -356,7 +357,7 @@ public static class ServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(paths);
 
-        services.AddSingleton<ICodexRoutingConfigStore>(sp => new CodexRoutingConfigStore(
+        services.AddSingleton<ICodexRoutingConfigStore>(sp => ControlCenterRoutingConfig.Create(
             sp.GetRequiredService<IFileSystem>(),
             paths));
         services.AddSingleton<ICodexActiveTargetResolver, CodexActiveTargetResolver>();

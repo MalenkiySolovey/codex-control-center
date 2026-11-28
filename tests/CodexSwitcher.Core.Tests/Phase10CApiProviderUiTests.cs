@@ -1,3 +1,5 @@
+using CodexSwitcher.Infra.Codex.Routing;
+using Codex.RuntimeKit.AppServer;
 using System.Text.Json;
 using CodexSwitcher.Core.Tests.TestSupport;
 using Xunit;
@@ -12,6 +14,8 @@ public sealed class Phase10CApiProviderUiTests
 
     private sealed class FakeAppServerClient : ICodexAppServerClient
     {
+        public event EventHandler<AppServerEventReceivedEventArgs>? EventReceived { add { } remove { } }
+        public event EventHandler<AppServerProcessExitedEventArgs>? ProcessExited { add { } remove { } }
         public bool IsRunning { get; set; } = true;
         public List<(string Method, object? Parameters)> Requests { get; } = [];
         public Func<string, object?, JsonElement>? ResponseHandler { get; set; }
@@ -29,7 +33,7 @@ public sealed class Phase10CApiProviderUiTests
 
         public Task NotifyAsync(string method, object? parameters = null, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task StartAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task StopAsync() => Task.CompletedTask;
+        public Task StopAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
         public void Dispose() { }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
@@ -143,7 +147,7 @@ public sealed class Phase10CApiProviderUiTests
 
         var secretStore = new ApiKeySecretStore(_protector, _fs, paths.ApiKeysDir);
         var apiStore = new ApiProviderStore(_fs, paths.ApiProvidersPath, secretStore);
-        var routingStore = new CodexRoutingConfigStore(_fs, paths);
+        var routingStore = ControlCenterRoutingConfig.Create(_fs, paths);
 
         var resolver = new CodexActiveTargetResolver(routingStore, apiStore);
 
@@ -237,7 +241,7 @@ public sealed class Phase10CApiProviderUiTests
 
         var secretStore = new ApiKeySecretStore(_protector, _fs, paths.ApiKeysDir);
         var apiStore = new ApiProviderStore(_fs, paths.ApiProvidersPath, secretStore);
-        var routingStore = new CodexRoutingConfigStore(_fs, paths);
+        var routingStore = ControlCenterRoutingConfig.Create(_fs, paths);
         var brokerInstaller = new KeyBrokerInstaller(paths, _fs, brokerExe);
         var modelCatalogService = new CodexModelCatalogService(_fs, paths);
         var processManager = new FakeProcessManager();

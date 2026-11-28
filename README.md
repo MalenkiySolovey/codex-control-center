@@ -135,7 +135,7 @@ Codex Control Center follows a clean layered architecture with clear separation 
 ```
 ┌────────────────────────────────────────────────────────┐
 │                   CodexSwitcher.App                    │
-│      (WinUI 3 / XAML / MVVM / Windows App SDK 1.8)     │
+│      (WinUI 3 / XAML / MVVM / Windows App SDK)         │
 │   • Views & Dialogs (Accounts, Settings, Login, Usage) │
 │   • ViewModels & Observable State                      │
 │   • WinUI Dispatcher & Theme Adapters                  │
@@ -154,15 +154,17 @@ Codex Control Center follows a clean layered architecture with clear separation 
 │                  CodexSwitcher.Infra                   │
 │        (Operating System & Process Integration)        │
 │   • Windows DPAPI CurrentUser Vault Storage            │
-│   • Headless Codex App-Server JSON-RPC Transport       │
+│   • RuntimeKit Adapters & Product Process Tracking    │
 │   • Profile Sandboxing & Ephemeral CODEX_HOME          │
-│   • Process Lifecycle & Lock Management                │
+│   • Atomic File Operations & Locks                    │
 └────────────────────────────────────────────────────────┘
 ```
 
 - **`CodexSwitcher.App`:** WinUI 3 presentation layer utilizing Windows 11 Fluent Design, Mica backdrop, custom converters, and `CommunityToolkit.Mvvm`.
 - **`CodexSwitcher.Core`:** Pure business logic and orchestration services, fully testable without UI or Windows SDK dependencies.
-- **`CodexSwitcher.Infra`:** System integration layer handling process execution, DPAPI cryptography, JSON-RPC communication, and file system transactions.
+- **`CodexSwitcher.Infra`** connects product profiles, storage, and process tracking to the runtime APIs.
+
+Codex.RuntimeKit owns Codex discovery, configuration, process lifecycle, app-server stdio, and Desktop usage rendering. ChatGpt.Accounts interprets account identity and subscription data. Llm.ProviderKit supplies provider observations. Control Center selects profiles and formats data for its UI. The exact source commits and package versions are pinned in `eng/packages/external-kits.json`. [Codex RuntimeKit](https://github.com/MalenkiySolovey/codex-runtime-kit)
 
 ---
 

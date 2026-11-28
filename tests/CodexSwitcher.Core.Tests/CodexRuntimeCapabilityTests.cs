@@ -1,3 +1,5 @@
+using Codex.RuntimeKit.AppServer.Usage;
+using Codex.RuntimeKit.AppServer;
 using System.Text;
 using System.Text.Json;
 using CodexSwitcher.Core.Tests.TestSupport;
@@ -466,6 +468,8 @@ public sealed class CodexRuntimeCapabilityTests
 
     private sealed class FakeAppServerClient : ICodexAppServerClient
     {
+        public event EventHandler<AppServerEventReceivedEventArgs>? EventReceived { add { } remove { } }
+        public event EventHandler<AppServerProcessExitedEventArgs>? ProcessExited { add { } remove { } }
         public bool IsRunning { get; private set; }
         public List<(string Method, object? Params)> Requests { get; } = [];
         public Dictionary<string, Func<object?, JsonElement>> Handlers { get; } = new();
@@ -488,7 +492,7 @@ public sealed class CodexRuntimeCapabilityTests
 
         public Task NotifyAsync(string method, object? parameters = null, CancellationToken cancellationToken = default) => Task.CompletedTask;
 
-        public Task StopAsync()
+        public Task StopAsync(CancellationToken cancellationToken = default)
         {
             IsRunning = false;
             return Task.CompletedTask;

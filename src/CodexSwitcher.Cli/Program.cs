@@ -1,3 +1,4 @@
+using Codex.RuntimeKit.Configuration;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using CodexSwitcher.Core.AgentState.V1;
@@ -166,7 +167,7 @@ internal static class Program
                 profile.StableCodexProviderId))
             .ToArray();
         var settings = new SettingsStore(fileSystem, paths.SettingsPath).Load();
-        var route = new CodexRoutingConfigStore(fileSystem, paths)
+        var route = ControlCenterRoutingConfig.Create(fileSystem, paths)
             .ReadRoutingState(paths.Codex.ConfigTomlPath);
 
         var currentTarget = ResolveCurrentTarget(route, providers);
@@ -285,7 +286,7 @@ internal static class Program
             : null;
 
     private static CurrentTarget ResolveCurrentTarget(
-        CodexSwitcher.Core.Routing.Contracts.CodexRoutingState route,
+        CodexRoutingState route,
         IReadOnlyList<ProviderRow> providers)
     {
         if (string.IsNullOrWhiteSpace(route.ModelProvider) ||

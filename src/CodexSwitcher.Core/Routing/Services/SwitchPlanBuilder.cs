@@ -1,3 +1,4 @@
+using Codex.RuntimeKit.Configuration;
 using CodexSwitcher.Core.Accounts.Models;
 using CodexSwitcher.Core.Common.Enums;
 using CodexSwitcher.Core.Common.Environment;
@@ -241,7 +242,7 @@ public sealed class SwitchPlanBuilder : ISwitchPlanBuilder
         }
 
         var routing = _routingConfig.ReadRoutingState(_paths.ConfigTomlPath);
-        var isCurrentlyActive = routing.SwitchboardProviders.ContainsKey(profile.StableCodexProviderId);
+        var isCurrentlyActive = routing.ManagedProviders.ContainsKey(profile.StableCodexProviderId);
 
         return new ApiRouteSwitchPlan(profile, routeId, newBaseUrl, isCurrentlyActive, options);
     }

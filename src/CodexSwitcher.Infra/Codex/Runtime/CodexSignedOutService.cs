@@ -1,3 +1,4 @@
+using Codex.RuntimeKit.Configuration;
 using System.Security.Cryptography;
 using CodexSwitcher.Core.Accounts.Contracts;
 using CodexSwitcher.Core.Accounts.Models;
@@ -159,7 +160,7 @@ public sealed class CodexSignedOutService : ICodexSignedOutService, IDisposable
             var openAiRouting = _routing.ReadRoutingState(_paths.Codex.ConfigTomlPath);
             if (!string.Equals(openAiRouting.ModelProvider, "openai", StringComparison.OrdinalIgnoreCase) ||
                 !string.IsNullOrWhiteSpace(openAiRouting.ModelCatalogJson) ||
-                openAiRouting.SwitchboardProviders.Count != 0)
+                openAiRouting.ManagedProviders.Count != 0)
             {
                 throw new InvalidOperationException("The API routing projection could not be removed safely.");
             }
@@ -249,7 +250,7 @@ public sealed class CodexSignedOutService : ICodexSignedOutService, IDisposable
 
     private async Task LogoutAndVerifyAsync(string executablePath, CancellationToken cancellationToken)
     {
-        await using var client = new CodexAppServerClient(
+        await using var client = ControlCenterAppServer.Create(
             executablePath,
             _paths.Codex.CodexHome,
             _processRegistry);
@@ -288,7 +289,7 @@ public sealed class CodexSignedOutService : ICodexSignedOutService, IDisposable
                 : "The installed Codex runtime did not verify account/logout.");
         }
 
-        await client.StopAsync().ConfigureAwait(false);
+        await client.StopAsync(CancellationToken.None).ConfigureAwait(false);
     }
 
     private bool AuthSlotMatches(bool existed, byte[]? expected)

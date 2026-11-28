@@ -1,3 +1,4 @@
+using Codex.RuntimeKit.Configuration;
 
 using CodexSwitcher.Core.Accounts.Contracts;
 using CodexSwitcher.Core.Accounts.Formatting;
@@ -63,7 +64,7 @@ public sealed class ProfileSandbox : IAsyncDisposable, IDisposable
     private bool _disposed;
 
     public string DirectoryPath { get; }
-    public string AuthJsonPath => Path.Combine(DirectoryPath, "auth.json");
+    public string AuthJsonPath => CodexRuntimeAuthFile.GetPath(DirectoryPath);
     public string ConfigTomlPath => Path.Combine(DirectoryPath, "config.toml");
     public string InitialFingerprint { get; }
 
@@ -93,10 +94,9 @@ public sealed class ProfileSandbox : IAsyncDisposable, IDisposable
             fs.CreateDirectory(sandboxDir);
             DirectoryHardening.RestrictToCurrentUser(sandboxDir);
 
-            var authPath = Path.Combine(sandboxDir, "auth.json");
             var configPath = Path.Combine(sandboxDir, "config.toml");
 
-            fs.WriteAllBytesAtomic(authPath, authJsonBytes);
+            CodexRuntimeAuthFile.Apply(sandboxDir, authJsonBytes, fs);
             fs.WriteAllTextAtomic(configPath, "cli_auth_credentials_store = \"file\"\n");
 
             var initialFingerprint = Fingerprint.Compute(authJsonBytes);

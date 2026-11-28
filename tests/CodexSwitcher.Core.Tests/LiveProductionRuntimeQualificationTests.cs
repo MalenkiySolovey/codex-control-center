@@ -1,3 +1,4 @@
+using CodexSwitcher.Infra.Codex.Routing;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -85,9 +86,9 @@ public sealed class LiveProductionRuntimeQualificationTests
             new AppSettings { CodexExecutablePathOverride = runtime.ExecutablePath },
             paths,
             new SwitchboardCodexProcessRegistry(),
-            new CodexRoutingConfigStore(new PhysicalFileSystem(), paths));
+            ControlCenterRoutingConfig.Create(new PhysicalFileSystem(), paths));
         var expectedEnabled = profile.ModelInventory.GetEnabledModels().Select(model => model.Slug).ToArray();
-        await using (var client = new CodexAppServerClient(runtime.ExecutablePath, codexHome))
+        await using (var client = ControlCenterAppServer.Create(runtime.ExecutablePath, codexHome))
         {
             await client.StartAsync();
             var modelList = await client.RequestAsync("model/list", new { includeHidden = true });
@@ -160,7 +161,7 @@ wire_format = ""responses""
 
             // Step 1: Start Client 1 under Provider A and create persistent thread
             {
-                var client1 = new CodexAppServerClient(runtime.ExecutablePath, tempCodexHome);
+                var client1 = ControlCenterAppServer.Create(runtime.ExecutablePath, tempCodexHome);
                 await client1.StartAsync();
                 try
                 {
@@ -266,7 +267,7 @@ wire_format = ""responses""
             // Step 3: Start brand NEW app-server from production runtime (Client 2)
             _output.WriteLine("--- CASE 2: Historical source provider block ABSENT ---");
             {
-                var client2 = new CodexAppServerClient(runtime.ExecutablePath, tempCodexHome);
+                var client2 = ControlCenterAppServer.Create(runtime.ExecutablePath, tempCodexHome);
                 await client2.StartAsync();
                 try
                 {

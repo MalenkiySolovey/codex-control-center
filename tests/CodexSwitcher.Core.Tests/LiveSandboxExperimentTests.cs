@@ -1,3 +1,5 @@
+using CodexSwitcher.Infra.Codex.Threads;
+using Codex.RuntimeKit.AppServer.Usage;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -53,7 +55,7 @@ public sealed class LiveSandboxExperimentTests
         Assert.True(File.Exists(codexPath));
 
         var sandbox = ProfileSandbox.Create(tempRoot.Root, testProfileId, preActiveBytes, fs);
-        var client = new CodexAppServerClient(codexPath, sandbox.DirectoryPath);
+        var client = ControlCenterAppServer.Create(codexPath, sandbox.DirectoryPath);
 
         // Record sandbox auth.json initial state
         var preSandboxBytes = File.ReadAllBytes(sandbox.AuthJsonPath);
@@ -118,7 +120,8 @@ public sealed class LiveSandboxExperimentTests
                         "account/usage/read",
                         new { },
                         TimeSpan.FromSeconds(25));
-                    activity = CodexUsageResponseParser.ParseAccountActivity(testProfileId, usageElement, DateTimeOffset.UtcNow);
+                    var observed = CodexUsageResponseParser.ParseAccountActivity(usageElement);
+                    activity = new AccountActivitySnapshot(testProfileId, DateTimeOffset.UtcNow, observed.Summary, observed.DailyBuckets);
                 }
                 catch (Exception ex)
                 {
@@ -310,7 +313,7 @@ public sealed class LiveSandboxExperimentTests
         Assert.True(File.Exists(codexPath));
 
         var sandbox = ProfileSandbox.Create(tempRoot.Root, testProfileId, activeBytes, fs);
-        var client = new CodexAppServerClient(codexPath, sandbox.DirectoryPath);
+        var client = ControlCenterAppServer.Create(codexPath, sandbox.DirectoryPath);
 
         try
         {

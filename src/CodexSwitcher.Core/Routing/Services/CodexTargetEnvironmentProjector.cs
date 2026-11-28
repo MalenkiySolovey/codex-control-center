@@ -1,3 +1,4 @@
+using Codex.RuntimeKit.Configuration;
 using System;
 using System.Collections.Generic;
 using CodexSwitcher.Core.Common.Enums;
@@ -47,7 +48,7 @@ public static class CodexTargetEnvironmentProjector
     public static TargetProjectionPlan Project(
         CodexTargetEnvironment target,
         IReadOnlyDictionary<string, string?> currentRawConfigKeys,
-        SwitchboardRoutingBaseline ledger,
+        CodexRoutingBaseline ledger,
         bool failOnExternalEdit = false)
     {
         ArgumentNullException.ThrowIfNull(target);

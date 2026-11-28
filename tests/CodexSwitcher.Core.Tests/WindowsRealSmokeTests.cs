@@ -1,3 +1,4 @@
+using CodexSwitcher.Infra.Codex.Routing;
 using System.Security.Cryptography;
 using CodexSwitcher.Core.Accounts.Services;
 using CodexSwitcher.Core.Tests.TestSupport;
@@ -44,7 +45,7 @@ public sealed class WindowsRealSmokeTests
         var profileStore = new ProfileStore(fs, paths.ProfilesPath);
         var secretStore = new ApiKeySecretStore(protector, fs, paths.ApiKeysDir);
         var apiStore = new ApiProviderStore(fs, paths.ApiProvidersPath, secretStore);
-        var routingStore = new CodexRoutingConfigStore(fs, paths);
+        var routingStore = ControlCenterRoutingConfig.Create(fs, paths);
         var brokerInstaller = new KeyBrokerInstaller(paths, fs, brokerExe);
         var fakeProcesses = new FakeProcessManager();
         var clock = new FakeClock();

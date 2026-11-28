@@ -1,3 +1,4 @@
+using Codex.RuntimeKit.Configuration;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -73,7 +74,7 @@ args = [""-y"", ""@modelcontextprotocol/server-filesystem""]
         var configPath = Path.Combine(temp.Root, "config.toml");
         File.WriteAllText(configPath, ContaminatedHumanQaToml);
 
-        var store = new CodexRoutingConfigStore(_fs, paths);
+        var store = ControlCenterRoutingConfig.Create(_fs, paths);
 
         // No active Switchboard profiles matching the 5 orphan IDs
         var activeIds = new HashSet<string>();
@@ -126,7 +127,7 @@ args = [""-y"", ""@modelcontextprotocol/server-filesystem""]
         }";
         File.WriteAllText(statePath, poisonedState);
 
-        var store = new CodexRoutingConfigStore(_fs, paths);
+        var store = ControlCenterRoutingConfig.Create(_fs, paths);
         var activeIds = new HashSet<string>();
 
         // Run reconciliation and repair
@@ -169,7 +170,7 @@ model_reasoning_effort = ""xhigh""
 ";
         File.WriteAllText(configPath, userToml);
 
-        var store = new CodexRoutingConfigStore(_fs, paths);
+        var store = ControlCenterRoutingConfig.Create(_fs, paths);
         store.ReconcileAndRepairContaminatedConfig(configPath, new HashSet<string>());
 
         var contentAfter = File.ReadAllText(configPath);
@@ -196,7 +197,7 @@ base_url = ""https://routercheap.com/api/v1""
 ";
         File.WriteAllText(configPath, initialToml);
 
-        var store = new CodexRoutingConfigStore(_fs, paths);
+        var store = ControlCenterRoutingConfig.Create(_fs, paths);
         var provider = new CodexProviderBlock(
             "switchboard_active_profile",
             "Active API",
@@ -206,15 +207,15 @@ base_url = ""https://routercheap.com/api/v1""
             SampleArgs);
 
         // 1. Switch to API provider -> Exactly 1 Switchboard block
-        store.ApplySwitchboardRouting(configPath, provider, "api-model");
+        store.ApplyManagedRouting(configPath, provider, "api-model");
         var stateApi = store.ReadRoutingState(configPath);
-        Assert.Single(stateApi.SwitchboardProviders);
-        Assert.True(stateApi.SwitchboardProviders.ContainsKey("switchboard_active_profile"));
+        Assert.Single(stateApi.ManagedProviders);
+        Assert.True(stateApi.ManagedProviders.ContainsKey("switchboard_active_profile"));
 
         // 2. Switch back to ChatGPT -> Exactly 0 Switchboard blocks
         store.ReturnToOpenAi(configPath);
         var stateGpt = store.ReadRoutingState(configPath);
-        Assert.Empty(stateGpt.SwitchboardProviders);
+        Assert.Empty(stateGpt.ManagedProviders);
 
         // 3. User provider blocks untouched
         var finalToml = File.ReadAllText(configPath);

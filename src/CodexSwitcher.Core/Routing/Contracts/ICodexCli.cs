@@ -1,3 +1,4 @@
+using Codex.RuntimeKit.AppServer;
 using CodexSwitcher.Core.Accounts.Contracts;
 using CodexSwitcher.Core.Accounts.Formatting;
 using CodexSwitcher.Core.Accounts.Models;
@@ -37,31 +38,6 @@ namespace CodexSwitcher.Core.Routing.Contracts;
 public sealed record CodexCliResult(int ExitCode, string StandardOutput, string StandardError)
 {
     public bool Success => ExitCode == 0;
-}
-
-/// <summary>Desfecho de um login OAuth conduzido pelo app-server do codex. Ver §5.</summary>
-public sealed record CodexLoginResult(bool Success, string? Error = null);
-
-/// <summary>
-/// Sessão de login OAuth (ChatGPT) conduzida pelo <c>codex app-server</c>: o codex devolve a
-/// <see cref="AuthUrl"/> para o cliente abrir no WebView2 limpo (nunca abre o navegador do sistema),
-/// mantém o servidor de callback local e escreve o <c>auth.json</c> no CODEX_HOME isolado ao concluir.
-/// Diferente do <c>login --device-auth</c>, não exige a configuração de segurança do ChatGPT.
-/// Ver BUSINESS_RULES.md §5 e a memória [[login-clean-guest-session]].
-/// </summary>
-public interface ICodexLoginSession : IAsyncDisposable
-{
-    /// <summary>URL de autorização OAuth a ser aberta no WebView2 efêmero (sessão visitante).</summary>
-    string AuthUrl { get; }
-
-    /// <summary>Identificador do login em andamento (usado para cancelar).</summary>
-    string LoginId { get; }
-
-    /// <summary>
-    /// Completa quando o codex sinaliza o fim do login (<c>account/login/completed</c>). Em caso de
-    /// sucesso, o <c>auth.json</c> já está escrito no CODEX_HOME da sessão.
-    /// </summary>
-    Task<CodexLoginResult> Completion { get; }
 }
 
 /// <summary>

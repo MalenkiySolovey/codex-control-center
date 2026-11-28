@@ -1,3 +1,5 @@
+using CodexSwitcher.Infra.Codex.Routing;
+using Codex.RuntimeKit.Configuration;
 using System.Security.Cryptography;
 using CodexSwitcher.Core.Accounts.Services;
 using CodexSwitcher.Core.Tests.TestSupport;
@@ -29,7 +31,7 @@ public sealed class CodexTargetSwitchServiceTests
 
         var secretStore = new ApiKeySecretStore(_protector, _fs, paths.ApiKeysDir);
         var apiStore = new ApiProviderStore(_fs, paths.ApiProvidersPath, secretStore);
-        var routingStore = new CodexRoutingConfigStore(_fs, paths);
+        var routingStore = ControlCenterRoutingConfig.Create(_fs, paths);
         var brokerInstaller = new KeyBrokerInstaller(paths, _fs, brokerExe);
         var modelCatalogService = new CodexModelCatalogService(_fs, paths);
         var processManager = new FakeProcessManager();
@@ -95,7 +97,7 @@ public sealed class CodexTargetSwitchServiceTests
 
         var secretStore = new ApiKeySecretStore(_protector, _fs, paths.ApiKeysDir);
         var apiStore = new ApiProviderStore(_fs, paths.ApiProvidersPath, secretStore);
-        var routingStore = new CodexRoutingConfigStore(_fs, paths);
+        var routingStore = ControlCenterRoutingConfig.Create(_fs, paths);
         var brokerInstaller = new KeyBrokerInstaller(paths, _fs, brokerExe);
         var modelCatalogService = new CodexModelCatalogService(_fs, paths);
         var processManager = new FakeProcessManager();
@@ -150,7 +152,7 @@ public sealed class CodexTargetSwitchServiceTests
 
         var secretStore = new ApiKeySecretStore(_protector, _fs, paths.ApiKeysDir);
         var apiStore = new ApiProviderStore(_fs, paths.ApiProvidersPath, secretStore);
-        var routingStore = new CodexRoutingConfigStore(_fs, paths);
+        var routingStore = ControlCenterRoutingConfig.Create(_fs, paths);
         var brokerInstaller = new KeyBrokerInstaller(paths, _fs, brokerExe);
         var modelCatalogService = new CodexModelCatalogService(_fs, paths);
         var processManager = new FakeProcessManager();
@@ -189,9 +191,9 @@ public sealed class CodexTargetSwitchServiceTests
         Assert.Equal("mod-b", stateB.Model);
 
         // Exactly ONE Switchboard provider block remains active
-        Assert.Single(stateB.SwitchboardProviders);
-        Assert.True(stateB.SwitchboardProviders.ContainsKey(profB.StableCodexProviderId));
-        Assert.False(stateB.SwitchboardProviders.ContainsKey(profA.StableCodexProviderId));
+        Assert.Single(stateB.ManagedProviders);
+        Assert.True(stateB.ManagedProviders.ContainsKey(profB.StableCodexProviderId));
+        Assert.False(stateB.ManagedProviders.ContainsKey(profA.StableCodexProviderId));
 
         // auth.json strictly unchanged
         var postAuthBytes = File.ReadAllBytes(paths.Codex.ActiveAuthPath);
@@ -212,7 +214,7 @@ public sealed class CodexTargetSwitchServiceTests
 
         var secretStore = new ApiKeySecretStore(_protector, _fs, paths.ApiKeysDir);
         var apiStore = new ApiProviderStore(_fs, paths.ApiProvidersPath, secretStore);
-        var routingStore = new CodexRoutingConfigStore(_fs, paths);
+        var routingStore = ControlCenterRoutingConfig.Create(_fs, paths);
         var brokerInstaller = new KeyBrokerInstaller(paths, _fs, brokerExe);
         var modelCatalogService = new CodexModelCatalogService(_fs, paths);
         var processManager = new FakeProcessManager();
@@ -254,7 +256,7 @@ public sealed class CodexTargetSwitchServiceTests
 
         var state = routingStore.ReadRoutingState(paths.Codex.ConfigTomlPath);
         Assert.Equal(prof.StableCodexProviderId, state.ModelProvider);
-        Assert.Equal("https://direct.router-cheap.com/v1", state.SwitchboardProviders[prof.StableCodexProviderId].BaseUrl);
+        Assert.Equal("https://direct.router-cheap.com/v1", state.ManagedProviders[prof.StableCodexProviderId].BaseUrl);
     }
 
     [Fact]
@@ -271,7 +273,7 @@ public sealed class CodexTargetSwitchServiceTests
 
         var secretStore = new ApiKeySecretStore(_protector, _fs, paths.ApiKeysDir);
         var apiStore = new ApiProviderStore(_fs, paths.ApiProvidersPath, secretStore);
-        var routingStore = new CodexRoutingConfigStore(_fs, paths);
+        var routingStore = ControlCenterRoutingConfig.Create(_fs, paths);
         var brokerInstaller = new KeyBrokerInstaller(paths, _fs, brokerExe);
         var processManager = new FakeProcessManager();
         var clock = new FakeClock();
@@ -334,7 +336,7 @@ public sealed class CodexTargetSwitchServiceTests
             Registry = new AccountRegistry(ProfileStore, Clock, Audit);
             SecretStore = new ApiKeySecretStore(protector, Fs, Paths.ApiKeysDir);
             ApiStore = new ApiProviderStore(Fs, Paths.ApiProvidersPath, SecretStore);
-            RoutingStore = new CodexRoutingConfigStore(Fs, Paths);
+            RoutingStore = ControlCenterRoutingConfig.Create(Fs, Paths);
             BrokerInstaller = new KeyBrokerInstaller(Paths, Fs, brokerExe);
             CatalogService = new CodexModelCatalogService(Fs, Paths);
 

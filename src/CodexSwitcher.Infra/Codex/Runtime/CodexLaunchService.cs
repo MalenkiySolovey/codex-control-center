@@ -1,13 +1,11 @@
 using System.Diagnostics;
-using System.ComponentModel;
-using System.Runtime.InteropServices;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Security.Principal;
-using System.Text;
-using System.Text.Json;
-using System.Text.RegularExpressions;
+using Codex.RuntimeKit.Configuration;
 using Codex.RuntimeKit.Desktop.Discovery;
 using Codex.RuntimeKit.Desktop.Lifecycle;
+using Codex.RuntimeKit.Lifecycle;
 using CodexSwitcher.Core.Accounts.Contracts;
 using CodexSwitcher.Core.Accounts.Formatting;
 using CodexSwitcher.Core.Accounts.Models;
@@ -19,7 +17,6 @@ using CodexSwitcher.Core.Routing.Contracts;
 using CodexSwitcher.Core.Security.Secrets;
 using CodexSwitcher.Core.Settings.Models;
 using CodexSwitcher.Infra.Common.Paths;
-using CodexSwitcher.Infra.Codex.Routing;
 using CodexSwitcher.Infra.Security.Hardening;
 
 namespace CodexSwitcher.Infra.Codex.Runtime;
@@ -33,28 +30,10 @@ namespace CodexSwitcher.Infra.Codex.Runtime;
 public sealed class CodexLaunchService : ICodexLaunchService
 {
     private const string ApiKeyEnvironmentVariable = "CODEX_SWITCHBOARD_API_KEY";
-    private const string CodexSqliteHomeEnvironmentVariable = "CODEX_SQLITE_HOME";
-    private const string DesktopUserDataEnvironmentVariable = "CODEX_ELECTRON_USER_DATA_PATH";
     internal const string ManifestFileName = ".switchboard-launch.json";
     private const string SharedChatsManifestFileName = ".switchboard-shared-chats.json";
-    private const uint SymbolicLinkFlagDirectory = 0x1;
-    private const uint SymbolicLinkFlagAllowUnprivilegedCreate = 0x2;
-    private const int ErrorInvalidParameter = 87;
-    private const int ErrorAlreadyExists = 183;
-    private const int ErrorPrivilegeNotHeld = 1314;
-    private static readonly TimeSpan DesktopQuitTimeout = TimeSpan.FromSeconds(18);
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        WriteIndented = true,
-    };
-    private static readonly Regex TomlStringAssignmentPattern = new(
-        @"^(?<key>[A-Za-z0-9_-]+)\s*=\s*""(?<value>(?:\\.|[^""])*)""\s*(?:#.*)?$",
-        RegexOptions.CultureInvariant | RegexOptions.Compiled);
-    private static readonly Regex TomlProfileSectionPattern = new(
-        @"^\[profiles\.(?:""(?<quoted>(?:\\.|[^""])*)""|(?<bare>[^.\]]+))\]$",
-        RegexOptions.CultureInvariant | RegexOptions.Compiled);
+    internal static readonly CodexDesktopExitSupervisor DesktopExitSupervisor =
+        new(ManifestFileName, "CodexSwitchboard.DesktopStop");
 
     private readonly AppPaths _paths;
     private readonly AppSettings _settings;
@@ -68,6 +47,7 @@ public sealed class CodexLaunchService : ICodexLaunchService
     private readonly ICodexModelCatalogService _catalogService;
     private readonly AccountCredentialService _accountCredentials;
     private readonly IFileSystem _fs;
+    private readonly CodexSharedConversationStorage _sharedStorage;
     private readonly ISwitchboardCodexProcessRegistry _processRegistry;
     private readonly object _sync = new();
     private readonly object _warningSync = new();
@@ -140,6 +120,7 @@ public sealed class CodexLaunchService : ICodexLaunchService
         _catalogService = catalogService ?? throw new ArgumentNullException(nameof(catalogService));
         _accountCredentials = accountCredentials ?? throw new ArgumentNullException(nameof(accountCredentials));
         _fs = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
+        _sharedStorage = new(_fs, SharedChatsManifestFileName);
         _processRegistry = processRegistry ?? throw new ArgumentNullException(nameof(processRegistry));
 
         RecoverPreviousSessions();
@@ -245,11 +226,10 @@ public sealed class CodexLaunchService : ICodexLaunchService
             ? ResolveDesktopInstallation()
             : null;
         var executable = desktopInstallation?.ExecutablePath ?? ResolveExecutable();
-        var arguments = ParseArguments(profile.Arguments);
-        ValidateArguments(arguments);
-        var workingDirectory = ResolveWorkingDirectory(profile.WorkingDirectory);
+        var arguments = CodexProcessLauncher.ParseProfileArguments(profile.Arguments);
+        var workingDirectory = CodexProcessLauncher.ResolveWorkingDirectory(profile.WorkingDirectory);
         var home = GetHomePath(profile);
-        if (_fs.FileExists(GetManifestPath(home)) || _fs.FileExists(Path.Combine(home, "auth.json")))
+        if (_fs.FileExists(GetManifestPath(home)) || _fs.FileExists(CodexRuntimeAuthFile.GetPath(home)))
         {
             throw new InvalidOperationException(
                 "This launch profile has a prior session that still needs credential recovery. Its isolated home was preserved; restart Switchboard or resolve the saved session before launching again.");
@@ -420,14 +400,14 @@ public sealed class CodexLaunchService : ICodexLaunchService
             if (profile.ShareChatsWithMainCodex)
             {
                 sharedSqliteHome = ResolveMainSqliteHome();
-                PrepareSharedConversationEntries(home, sharedSqliteHome);
+                _sharedStorage.Prepare(home, _paths.Codex.CodexHome, sharedSqliteHome);
             }
             else
             {
-                RemoveManagedSharedConversationEntries(home);
+                _sharedStorage.Remove(home);
             }
 
-            WriteHomeConfiguration(profile, provider, model, modelOverrides, catalogPath, toolPolicy, home, sharedSqliteHome);
+            WriteHomeConfiguration(provider, model, modelOverrides, catalogPath, toolPolicy, home, sharedSqliteHome);
             if (provider is not null && model is not null)
             {
                 var expectedModels = provider.ModelInventory?.Models
@@ -473,48 +453,41 @@ public sealed class CodexLaunchService : ICodexLaunchService
             // Persist recovery metadata before placing a plaintext OAuth copy in an
             // isolated CODEX_HOME. The false marker proves startup can safely recover
             // this home if the app exits before it records start intent.
-            _fs.WriteAllTextAtomic(GetManifestPath(home), JsonSerializer.Serialize(manifest, JsonOptions));
+            _fs.WriteAllTextAtomic(GetManifestPath(home), manifest.Serialize());
             if (authJson is not null)
             {
-                _fs.WriteAllBytesAtomic(Path.Combine(home, "auth.json"), authJson);
+                CodexRuntimeAuthFile.Apply(home, authJson, _fs);
             }
 
             // A zero-PID manifest is recoverable only while this remains false.
             // From this durable marker onward, a crash may leave an untracked child.
             if (desktopInstallation is not null && CodexDesktopParentLifetime.IsSupported(desktopInstallation))
             {
-                manifest.DesktopExitSupervisor = CodexDesktopExitSupervisor.TryStart(
-                    GetManifestPath(home), sessionId, cancellationToken);
+                manifest.DesktopExitSupervisor = TryStartDesktopExitSupervisor(GetManifestPath(home), sessionId, cancellationToken);
             }
 
             manifest.ProcessStartMayHaveBeenIssued = true;
-            _fs.WriteAllTextAtomic(GetManifestPath(home), JsonSerializer.Serialize(manifest, JsonOptions));
+            _fs.WriteAllTextAtomic(GetManifestPath(home), manifest.Serialize());
             using (await _processRegistry.AcquireProcessLifecycleLeaseAsync(cancellationToken).ConfigureAwait(false))
             {
-                startedProcess = StartCodexProcess(
-                    executable,
-                    arguments,
-                    workingDirectory,
-                    home,
-                    apiKey,
-                    profile.RuntimeKind,
-                    sharedSqliteHome,
-                    enableDesktopBalanceDebugging: CodexDesktopBalanceLaunchPolicy.ShouldEnableLoopbackDebugging(
-                        _settings.CodexDesktopApiBalanceIntegrationEnabled,
-                        profile),
-                    desktopInstallation,
-                    manifest.DesktopExitSupervisor?.ProcessId);
+                startedProcess = CodexProcessLauncher.Start(new CodexProcessLaunchOptions(
+                    executable, arguments, workingDirectory, home, sharedSqliteHome,
+                    () => apiKey, ApiKeyEnvironmentVariable, desktopInstallation,
+                    CodexDesktopBalanceLaunchPolicy.ShouldEnableLoopbackDebugging(
+                        _settings.CodexDesktopApiBalanceIntegrationEnabled, profile),
+                    manifest.DesktopExitSupervisor?.ProcessId));
                 RegisterLaunchProcess(startedProcess, profile.RuntimeKind);
             }
             manifest.ProcessId = startedProcess.Id;
-            _fs.WriteAllTextAtomic(GetManifestPath(home), JsonSerializer.Serialize(manifest, JsonOptions));
-            manifest.ProcessStartedAt = TryGetStartTime(startedProcess)
+            manifest.ProcessExecutablePath = CodexProcessLifecycle.TryGetExecutablePath(startedProcess);
+            _fs.WriteAllTextAtomic(GetManifestPath(home), manifest.Serialize());
+            manifest.ProcessStartedAt = CodexProcessLifecycle.TryGetStartTime(startedProcess)
                 ?? throw new InvalidOperationException("Switchboard could not verify the started Codex process timestamp; the isolated session was rolled back.");
             var presentation = ToSession(manifest, home);
             var state = new SessionState(startedProcess, home, manifest, presentation, profileLock);
             createdState = state;
 
-            _fs.WriteAllTextAtomic(GetManifestPath(home), JsonSerializer.Serialize(manifest, JsonOptions));
+            _fs.WriteAllTextAtomic(GetManifestPath(home), manifest.Serialize());
             lock (_sync)
             {
                 _sessions.Add(sessionId, state);
@@ -535,50 +508,20 @@ public sealed class CodexLaunchService : ICodexLaunchService
         catch
         {
             using var exitSupervisor = manifest?.DesktopExitSupervisor is { } supervisor
-                ? CodexDesktopExitSupervisor.TryRequestStop(manifest.SessionId, supervisor)
+                ? DesktopExitSupervisor.TryRequestStop(manifest.SessionId, supervisor)
                 : null;
             if (startedProcess is not null && manifest is not null)
             {
-                var processStopped = false;
-                try
-                {
-                    if (startedProcess.HasExited)
-                    {
-                        processStopped = true;
-                    }
-                    else
-                    {
-                        if (profile.RuntimeKind == CodexLaunchRuntimeKind.Desktop)
-                        {
-                            if (manifest.DesktopExitSupervisor is null)
-                            {
-                                startedProcess.CloseMainWindow();
-                            }
-                        }
-                        else
-                        {
-                            startedProcess.Kill(entireProcessTree: true);
-                        }
-                        await startedProcess.WaitForExitAsync(CancellationToken.None)
-                            .WaitAsync(manifest.DesktopExitSupervisor is not null ? DesktopQuitTimeout : TimeSpan.FromSeconds(5),
-                                CancellationToken.None)
-                            .ConfigureAwait(false);
-                        processStopped = startedProcess.HasExited;
-                    }
-                }
-                catch
-                {
-                    try { processStopped = startedProcess.HasExited; }
-                    catch { processStopped = false; }
-                }
+                var processStopped = await CodexProcessLifecycle.StopFailedLaunchAsync(startedProcess, profile.RuntimeKind,
+                    manifest.DesktopExitSupervisor is not null).ConfigureAwait(false);
 
                 if (!processStopped)
                 {
                     manifest.ProcessId = startedProcess.Id;
-                    manifest.ProcessStartedAt = TryGetStartTime(startedProcess) ?? manifest.ProcessStartedAt;
+                    manifest.ProcessStartedAt = CodexProcessLifecycle.TryGetStartTime(startedProcess) ?? manifest.ProcessStartedAt;
                     try
                     {
-                        _fs.WriteAllTextAtomic(GetManifestPath(home), JsonSerializer.Serialize(manifest, JsonOptions));
+                        _fs.WriteAllTextAtomic(GetManifestPath(home), manifest.Serialize());
                     }
                     catch
                     {
@@ -628,7 +571,7 @@ public sealed class CodexLaunchService : ICodexLaunchService
                     else
                     {
                         startedProcess.Dispose();
-                        _fs.Delete(Path.Combine(home, "auth.json"));
+                        _fs.Delete(CodexRuntimeAuthFile.GetPath(home));
                         _fs.Delete(GetManifestPath(home));
                     }
                 }
@@ -637,7 +580,7 @@ public sealed class CodexLaunchService : ICodexLaunchService
             {
                 // No CLI process owns this freshly seeded home, so discard only the
                 // plaintext auth copy created by this failed launch attempt.
-                _fs.Delete(Path.Combine(home, "auth.json"));
+                _fs.Delete(CodexRuntimeAuthFile.GetPath(home));
                 _fs.Delete(GetManifestPath(home));
             }
 
@@ -668,93 +611,9 @@ public sealed class CodexLaunchService : ICodexLaunchService
             return;
         }
 
-        cancellationToken.ThrowIfCancellationRequested();
-        try
-        {
-            if (!HasExitedOrDetached(state.Process))
-            {
-                try
-                {
-                    var supervisor = state.Presentation.RuntimeKind == CodexLaunchRuntimeKind.Desktop
-                        ? state.Manifest.DesktopExitSupervisor
-                        : null;
-                    using var exitSupervisor = CodexDesktopExitSupervisor.TryRequestStop(sessionId, supervisor);
-                    if (supervisor is null)
-                    {
-                        state.Process.CloseMainWindow();
-                    }
-
-                    using var gracefulTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                    gracefulTimeout.CancelAfter(supervisor is not null ? DesktopQuitTimeout : TimeSpan.FromSeconds(10));
-                    await WaitForExitOrDetachedAsync(state.Process, gracefulTimeout.Token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-                {
-                    // Desktop shutdown must stay graceful. CLI profiles retain their owned process-tree stop.
-                }
-                catch (InvalidOperationException)
-                {
-                    // It exited between the initial check and CloseMainWindow.
-                }
-
-                if (!HasExitedOrDetached(state.Process))
-                {
-                    if (state.Presentation.RuntimeKind == CodexLaunchRuntimeKind.Desktop)
-                    {
-                        throw new TimeoutException("The managed Codex Desktop process is still running. Use that instance's Quit command to finish closing the profile.");
-                    }
-
-                    state.Process.Kill(entireProcessTree: true);
-                }
-            }
-        }
-        catch (ArgumentException) { }
-        catch (InvalidOperationException) { }
-        catch (System.ComponentModel.Win32Exception ex)
-        {
-            throw new InvalidOperationException("Windows could not stop the Codex process started by Switchboard.", ex);
-        }
-
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(8));
-        try
-        {
-            await WaitForExitOrDetachedAsync(state.Process, timeout.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            throw new InvalidOperationException("Codex did not exit after Switchboard stopped its owned process tree. Credential write-back was left pending.");
-        }
-
+        await CodexProcessLifecycle.StopAsync(state.Process, state.Presentation.RuntimeKind, sessionId,
+            DesktopExitSupervisor, state.Manifest.DesktopExitSupervisor, cancellationToken).ConfigureAwait(false);
         await CompleteSessionAsync(state).ConfigureAwait(false);
-    }
-
-    private static bool HasExitedOrDetached(Process process)
-    {
-        try
-        {
-            return process.HasExited;
-        }
-        catch (InvalidOperationException)
-        {
-            // The Exited watcher completes the session and disposes this Process
-            // object. A detached/disposed process therefore means it has already
-            // exited, not that stopping the owned session failed.
-            return true;
-        }
-    }
-
-    private static async Task WaitForExitOrDetachedAsync(Process process, CancellationToken cancellationToken)
-    {
-        try
-        {
-            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (InvalidOperationException)
-        {
-            // Completion may race the stop request and dispose the Process after
-            // the child exits. CompleteSessionAsync below serializes write-back.
-        }
     }
 
     public async Task StopAllAsync(CancellationToken cancellationToken = default)
@@ -787,7 +646,7 @@ public sealed class CodexLaunchService : ICodexLaunchService
             LaunchManifest? manifest;
             try
             {
-                manifest = DeserializeLaunchManifest(_fs.ReadAllText(manifestPath));
+                manifest = CodexManagedLaunchRecord.Deserialize<LaunchManifest>(_fs.ReadAllText(manifestPath));
             }
             catch
             {
@@ -834,21 +693,11 @@ public sealed class CodexLaunchService : ICodexLaunchService
                 continue;
             }
 
-            Process? process = null;
-            var matchingProcessIsRunning = false;
-            var processStateUnknown = false;
-            try
+            var recovered = CodexProcessLifecycle.Recover(manifest, out var process);
+            if (recovered == CodexProcessRecoveryState.Running && process is not null)
             {
-                process = Process.GetProcessById(manifest.ProcessId);
-                var actualStart = TryGetStartTime(process);
-                if (actualStart is null || actualStart < manifest.ProcessStartedAt)
+                try
                 {
-                    processStateUnknown = true;
-                }
-                // A later start at the recorded PID proves the original process has exited.
-                else if (actualStart == manifest.ProcessStartedAt && !process.HasExited)
-                {
-                    matchingProcessIsRunning = true;
                     IDisposable? profileLock = manifest.TargetKind == CodexLaunchTargetKind.ChatGptAccount
                         ? _coordinator.Lock(manifest.CredentialProfileId)
                         : null;
@@ -863,43 +712,26 @@ public sealed class CodexLaunchService : ICodexLaunchService
                         RegisterLaunchProcess(process, runtimeKind);
                     }
                     WatchProcess(state);
-                    process = null;
                     continue;
                 }
-            }
-            catch (ArgumentException)
-            {
-                // The process ended while Switchboard was not running.
-            }
-            catch (InvalidOperationException)
-            {
-                // A process object exists, but its state could not be verified.
-                processStateUnknown = true;
-            }
-            catch (Exception ex)
-            {
-                processStateUnknown = true;
-                System.Diagnostics.Debug.WriteLine(
-                    $"[LaunchRecovery] Process verification failed for session {manifest.SessionId}: {ex.GetType().Name}");
-            }
-            finally
-            {
-                process?.Dispose();
+                catch (Exception ex)
+                {
+                    process.Dispose();
+                    Debug.WriteLine($"[LaunchRecovery] Process verification failed for session {manifest.SessionId}: {ex.GetType().Name}");
+                    recovered = CodexProcessRecoveryState.Unverified;
+                }
             }
 
-            if (processStateUnknown)
+            if (recovered == CodexProcessRecoveryState.Unverified)
             {
                 PublishWarning(
                     $"Could not verify whether managed Codex session '{manifest.ProfileName}' is still running. Its isolated home and credential recovery files were preserved; resolve this session before launching it again.");
                 continue;
             }
 
-            if (!matchingProcessIsRunning)
+            if (recovered == CodexProcessRecoveryState.Exited && credentialHomeSecured)
             {
-                if (credentialHomeSecured)
-                {
-                    RecoverExitedSession(home, manifest);
-                }
+                RecoverExitedSession(home, manifest);
             }
         }
     }
@@ -931,7 +763,7 @@ public sealed class CodexLaunchService : ICodexLaunchService
         try
         {
             profileLock = _coordinator.Lock(manifest.CredentialProfileId);
-            var authPath = Path.Combine(home, "auth.json");
+            var authPath = CodexRuntimeAuthFile.GetPath(home);
             if (_fs.FileExists(authPath))
             {
                 var bytes = _fs.ReadAllBytes(authPath);
@@ -1006,7 +838,7 @@ public sealed class CodexLaunchService : ICodexLaunchService
                 return;
             }
 
-            var authPath = Path.Combine(state.Home, "auth.json");
+            var authPath = CodexRuntimeAuthFile.GetPath(state.Home);
             var manifestPath = GetManifestPath(state.Home);
             var keepRecoveryData = false;
             if (state.ProfileLock is not null && _fs.FileExists(authPath))
@@ -1098,688 +930,49 @@ public sealed class CodexLaunchService : ICodexLaunchService
             throw new InvalidOperationException($"Could not verify the installed Codex Desktop package ({result.DiagnosticCode}).");
     }
 
-    private static Process StartCodexProcess(
-        string executable,
-        IReadOnlyList<string> arguments,
-        string workingDirectory,
-        string codexHome,
-        string? apiKey,
-        CodexLaunchRuntimeKind runtimeKind,
-        string? sharedSqliteHome,
-        bool enableDesktopBalanceDebugging,
-        CodexDesktopInstallation? desktopInstallation,
-        int? desktopSupervisorProcessId)
+    private static DesktopExitSupervisorIdentity? TryStartDesktopExitSupervisor(
+        string manifestPath, Guid sessionId, CancellationToken cancellationToken)
     {
-        var extension = Path.GetExtension(executable);
-        var startInfo = new ProcessStartInfo
+        var executable = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(executable) ||
+            !string.Equals(Path.GetFileName(executable), "CodexSwitchboard.exe", StringComparison.OrdinalIgnoreCase) ||
+            Assembly.GetEntryAssembly()?.GetName().Name != "CodexSwitchboard")
         {
-            UseShellExecute = false,
-            CreateNoWindow = false,
-            WindowStyle = ProcessWindowStyle.Normal,
-            WorkingDirectory = workingDirectory,
-        };
-        startInfo.Environment["CODEX_HOME"] = codexHome;
-        if (string.IsNullOrWhiteSpace(sharedSqliteHome))
-        {
-            startInfo.Environment.Remove(CodexSqliteHomeEnvironmentVariable);
-        }
-        else
-        {
-            startInfo.Environment[CodexSqliteHomeEnvironmentVariable] = sharedSqliteHome;
+            return null;
         }
 
-        startInfo.Environment.Remove(DesktopUserDataEnvironmentVariable);
-        startInfo.Environment.Remove(ApiKeyEnvironmentVariable);
-        if (runtimeKind == CodexLaunchRuntimeKind.Desktop)
-        {
-            startInfo.Environment.Remove("OPENAI_API_KEY");
-            startInfo.Environment.Remove("CODEX_API_KEY");
-            // The installed Desktop runtime resolves its per-instance userData
-            // before this environment override is applied and logs it as a late
-            // path change. Use the launch-time Chromium switch as the single
-            // profile-isolation source; the inherited override was removed above.
-            startInfo.ArgumentList.Add($"--user-data-dir={Path.Combine(codexHome, "user-data")}");
-            if (enableDesktopBalanceDebugging)
-            {
-                startInfo.ArgumentList.Add("--remote-debugging-address=127.0.0.1");
-                startInfo.ArgumentList.Add("--remote-debugging-port=0");
-            }
-        }
-
-        if (!string.IsNullOrWhiteSpace(apiKey))
-        {
-            startInfo.Environment[ApiKeyEnvironmentVariable] = apiKey;
-        }
-
-        if (extension.Equals(".cmd", StringComparison.OrdinalIgnoreCase) ||
-            extension.Equals(".bat", StringComparison.OrdinalIgnoreCase) ||
-            extension.Equals(".ps1", StringComparison.OrdinalIgnoreCase))
-        {
-            startInfo.FileName = ResolvePowerShellPath();
-            startInfo.ArgumentList.Add("-NoLogo");
-            startInfo.ArgumentList.Add("-NoProfile");
-            startInfo.ArgumentList.Add("-ExecutionPolicy");
-            startInfo.ArgumentList.Add("Bypass");
-            startInfo.ArgumentList.Add("-EncodedCommand");
-
-            var payload = JsonSerializer.Serialize(new
-            {
-                executable,
-                workingDirectory,
-                arguments,
-            });
-            var payloadBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(payload));
-            var script = $"$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{payloadBase64}')); $d=ConvertFrom-Json -InputObject $p; Set-Location -LiteralPath $d.workingDirectory; $a=@($d.arguments); & $d.executable @a; exit $LASTEXITCODE";
-            startInfo.ArgumentList.Add(Convert.ToBase64String(Encoding.Unicode.GetBytes(script)));
-        }
-        else
-        {
-            startInfo.FileName = executable;
-            foreach (var argument in arguments)
-            {
-                startInfo.ArgumentList.Add(argument);
-            }
-        }
-
-        if (desktopInstallation is not null)
-        {
-            CodexDesktopParentLifetime.ConfigureLaunch(startInfo, desktopInstallation, desktopSupervisorProcessId);
-        }
-
-        var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
-        try
-        {
-            if (!process.Start())
-            {
-                throw new InvalidOperationException($"Windows did not start {(runtimeKind == CodexLaunchRuntimeKind.Desktop ? "Codex Desktop" : "Codex CLI")}.");
-            }
-
-            // The child process has its own copy of the environment block now. Do
-            // not keep the plaintext key reachable through Process.StartInfo for
-            // the lifetime of the managed session.
-            startInfo.Environment.Remove(ApiKeyEnvironmentVariable);
-            return process;
-        }
-        catch
-        {
-            startInfo.Environment.Remove(ApiKeyEnvironmentVariable);
-            process.Dispose();
-            throw;
-        }
-    }
-
-    private static string ResolvePowerShellPath()
-    {
-        var windowsPowerShell = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.System),
-            "WindowsPowerShell", "v1.0", "powershell.exe");
-        if (File.Exists(windowsPowerShell))
-        {
-            return windowsPowerShell;
-        }
-
-        return "pwsh.exe";
+        return DesktopExitSupervisor.TryStart(executable, manifestPath, sessionId, cancellationToken);
     }
 
     private void WriteHomeConfiguration(
-        CodexLaunchProfile profile,
-        ApiProviderProfile? provider,
-        string? model,
-        CodexModelOverrides? modelOverrides,
-        string? catalogPath,
-        EffectiveToolPolicy? toolPolicy,
-        string home,
-        string? sharedSqliteHome)
+        ApiProviderProfile? provider, string? model, CodexModelOverrides? modelOverrides, string? catalogPath,
+        EffectiveToolPolicy? toolPolicy, string home, string? sharedSqliteHome)
     {
-        var lines = new List<string> { "cli_auth_credentials_store = \"file\"" };
-        if (!string.IsNullOrWhiteSpace(sharedSqliteHome))
-        {
-            lines.Add($"sqlite_home = {TomlString(sharedSqliteHome)}");
-        }
-
-        if (!string.IsNullOrWhiteSpace(model))
-        {
-            lines.Add($"model = {TomlString(model)}");
-        }
-
-        if (provider is not null)
-        {
-            lines.Add($"model_provider = {TomlString(provider.StableCodexProviderId)}");
-            if (!string.IsNullOrWhiteSpace(catalogPath))
-            {
-                lines.Add($"model_catalog_json = {TomlString(catalogPath)}");
-            }
-
-            if (modelOverrides?.ContextWindowTokens is { } contextWindow)
-            {
-                lines.Add($"model_context_window = {contextWindow.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
-            }
-            if (modelOverrides?.AutoCompactTokenLimit is { } compactLimit)
-            {
-                lines.Add($"model_auto_compact_token_limit = {compactLimit.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
-            }
-            if (modelOverrides?.AutoCompactTokenLimitScope is { } compactScope && compactScope != CompactLimitScope.Default)
-            {
-                var scope = compactScope == CompactLimitScope.BodyAfterPrefix ? "body_after_prefix" : "total";
-                lines.Add($"model_auto_compact_token_limit_scope = {TomlString(scope)}");
-            }
-            if (modelOverrides?.ReasoningEffort is { } selectedEffort && selectedEffort != CodexReasoningEffort.Default)
-            {
-                lines.Add($"model_reasoning_effort = {TomlString(selectedEffort.ToString().ToLowerInvariant())}");
-            }
-            if (modelOverrides?.ReasoningSummary is { } selectedSummary && selectedSummary != CodexReasoningSummary.Default)
-            {
-                lines.Add($"model_reasoning_summary = {TomlString(selectedSummary.ToString().ToLowerInvariant())}");
-            }
-            if (modelOverrides?.Verbosity is { } selectedVerbosity && selectedVerbosity != CodexVerbosity.Default)
-            {
-                lines.Add($"model_verbosity = {TomlString(selectedVerbosity.ToString().ToLowerInvariant())}");
-            }
-            if (modelOverrides?.ToolOutputTokenLimit is { } outputLimit)
-            {
-                lines.Add($"tool_output_token_limit = {outputLimit.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
-            }
-
-            if (toolPolicy?.AllowHostedWebSearch == false)
-            {
-                lines.Add("web_search = \"disabled\"");
-            }
-
-            lines.Add(string.Empty);
-            lines.Add($"[model_providers.{provider.StableCodexProviderId}]");
-            lines.Add($"name = {TomlString(provider.DisplayName)}");
-            lines.Add($"base_url = {TomlString(provider.BaseUrl)}");
-            lines.Add($"wire_api = {TomlString(string.IsNullOrWhiteSpace(provider.WireApi) ? "responses" : provider.WireApi)}");
-            lines.Add($"env_key = {TomlString(ApiKeyEnvironmentVariable)}");
-
-            var transport = provider.TransportOverrides;
-            if (transport?.RequestMaxRetries is { } requestRetries)
-            {
-                lines.Add($"request_max_retries = {requestRetries.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
-            }
-            if (transport?.StreamMaxRetries is { } streamRetries)
-            {
-                lines.Add($"stream_max_retries = {streamRetries.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
-            }
-            if (transport?.StreamIdleTimeoutMs is { } idleTimeout)
-            {
-                lines.Add($"stream_idle_timeout_ms = {idleTimeout.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
-            }
-            if (transport?.WebSocketConnectTimeoutMs is { } websocketTimeout)
-            {
-                lines.Add($"websocket_connect_timeout_ms = {websocketTimeout.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
-            }
-            if (transport?.SupportsWebSockets is { } supportsWebSockets)
-            {
-                lines.Add($"supports_websockets = {supportsWebSockets.ToString().ToLowerInvariant()}");
-            }
-            if (toolPolicy?.AllowStandaloneWebSearch == true && transport?.SupportsStandaloneWebSearch == true)
-            {
-                lines.Add("supports_standalone_web_search = true");
-            }
-
-            AppendTomlMap(lines, $"model_providers.{provider.StableCodexProviderId}.query_params", transport?.QueryParams);
-            AppendTomlMap(lines, $"model_providers.{provider.StableCodexProviderId}.http_headers", transport?.HttpHeaders);
-            AppendTomlMap(lines, $"model_providers.{provider.StableCodexProviderId}.env_http_headers", transport?.EnvHttpHeaders);
-        }
-
-        _fs.WriteAllTextAtomic(Path.Combine(home, "config.toml"), string.Join(Environment.NewLine, lines) + Environment.NewLine);
+        var transport = provider?.TransportOverrides;
+        var route = provider is null ? null : new CodexIsolatedProviderRoute(
+            provider.StableCodexProviderId, provider.DisplayName, provider.BaseUrl, provider.WireApi, ApiKeyEnvironmentVariable,
+            toolPolicy?.AllowHostedWebSearch, toolPolicy?.AllowStandaloneWebSearch == true,
+            transport?.RequestMaxRetries, transport?.StreamMaxRetries, transport?.StreamIdleTimeoutMs,
+            transport?.WebSocketConnectTimeoutMs, transport?.SupportsWebSockets, transport?.SupportsStandaloneWebSearch,
+            transport?.QueryParams, transport?.HttpHeaders, transport?.EnvHttpHeaders);
+        var config = CodexIsolatedConfig.Render(new(model, route, modelOverrides, catalogPath, sharedSqliteHome));
+        _fs.WriteAllTextAtomic(Path.Combine(home, "config.toml"), config);
     }
 
     private string ResolveMainSqliteHome()
     {
         try
         {
-            var configuredSqliteHome = ReadConfiguredMainSqliteHome();
-            var environmentSqliteHome = Environment.GetEnvironmentVariable(CodexSqliteHomeEnvironmentVariable);
-            var selectedPath = configuredSqliteHome ?? environmentSqliteHome ?? _paths.Codex.CodexHome;
-            if (string.IsNullOrWhiteSpace(selectedPath) || !Path.IsPathFullyQualified(selectedPath))
-            {
-                throw new InvalidOperationException("The main Codex SQLite home is not an absolute path.");
-            }
-
-            return NormalizePath(selectedPath);
+            var configPath = _paths.Codex.ConfigTomlPath;
+            var config = _fs.FileExists(configPath) ? _fs.ReadAllText(configPath) : null;
+            return CodexSqliteHome.Resolve(_paths.Codex.CodexHome, config,
+                Environment.GetEnvironmentVariable(CodexSqliteHome.EnvironmentVariable));
         }
         catch (Exception ex) when (ex is not CodexLaunchProfileSharingException)
         {
             throw new CodexLaunchProfileSharingException(
                 CodexLaunchProfileSharingFailureReason.MainStoragePathUnresolved,
-                "Switchboard could not safely resolve the main Codex SQLite storage path.",
-                ex);
-        }
-    }
-
-    private string? ReadConfiguredMainSqliteHome()
-    {
-        var configPath = _paths.Codex.ConfigTomlPath;
-        if (!_fs.FileExists(configPath))
-        {
-            return null;
-        }
-
-        var rootProfile = (string?)null;
-        var rootSqliteHome = (string?)null;
-        var profileSqliteHomes = new Dictionary<string, string>(StringComparer.Ordinal);
-        var atRoot = true;
-        string? currentProfile = null;
-        foreach (var rawLine in _fs.ReadAllText(configPath).Split('\n'))
-        {
-            var line = rawLine.Trim();
-            if (line.StartsWith('['))
-            {
-                atRoot = false;
-                currentProfile = TryParseProfileTableName(line);
-                continue;
-            }
-
-            if (atRoot)
-            {
-                if (TryReadTomlString(line, "profile", out var profileName))
-                {
-                    rootProfile = profileName;
-                }
-                else if (TryReadTomlString(line, "sqlite_home", out var sqliteHome))
-                {
-                    rootSqliteHome = sqliteHome;
-                }
-            }
-            else if (currentProfile is not null && TryReadTomlString(line, "sqlite_home", out var profileHome))
-            {
-                profileSqliteHomes[currentProfile] = profileHome;
-            }
-        }
-
-        if (rootProfile is not null && profileSqliteHomes.TryGetValue(rootProfile, out var activeProfileSqliteHome))
-        {
-            return activeProfileSqliteHome;
-        }
-
-        return rootSqliteHome;
-    }
-
-    private static string? TryParseProfileTableName(string line)
-    {
-        var match = TomlProfileSectionPattern.Match(line);
-        if (!match.Success)
-        {
-            return null;
-        }
-
-        return match.Groups["quoted"].Success
-            ? CodexRoutingConfigStore.TomlUnescape(match.Groups["quoted"].Value)
-            : match.Groups["bare"].Value.Trim();
-    }
-
-    private static bool TryReadTomlString(string line, string key, out string value)
-    {
-        var match = TomlStringAssignmentPattern.Match(line);
-        if (match.Success && string.Equals(match.Groups["key"].Value, key, StringComparison.Ordinal))
-        {
-            value = CodexRoutingConfigStore.TomlUnescape(match.Groups["value"].Value);
-            return true;
-        }
-
-        value = string.Empty;
-        return false;
-    }
-
-    private void PrepareSharedConversationEntries(string launchHome, string sqliteHome)
-    {
-        var mainHome = NormalizePath(_paths.Codex.CodexHome);
-        var normalizedLaunchHome = NormalizePath(launchHome);
-        var normalizedSqliteHome = NormalizePath(sqliteHome);
-        if (PathsOverlap(mainHome, normalizedLaunchHome) || PathsOverlap(normalizedSqliteHome, normalizedLaunchHome))
-        {
-            throw new CodexLaunchProfileSharingException(
-                CodexLaunchProfileSharingFailureReason.MainStoragePathUnresolved,
-                "The main Codex home overlaps this isolated launch profile; conversation sharing was not enabled.");
-        }
-
-        if (!Directory.Exists(mainHome))
-        {
-            throw new CodexLaunchProfileSharingException(
-                CodexLaunchProfileSharingFailureReason.MainStoragePathUnresolved,
-                "The main Codex home does not exist, so Switchboard cannot share its conversations.");
-        }
-
-        RemoveManagedSharedConversationEntries(launchHome);
-
-        var sessionsLink = Path.Combine(launchHome, "sessions");
-        var archivedSessionsLink = Path.Combine(launchHome, "archived_sessions");
-        var sessionIndexLink = Path.Combine(launchHome, "session_index.jsonl");
-        ValidateShareLinkPath(sessionsLink, isDirectory: true);
-        ValidateShareLinkPath(archivedSessionsLink, isDirectory: true);
-        ValidateShareLinkPath(sessionIndexLink, isDirectory: false);
-
-        var sessionsTarget = Path.Combine(mainHome, "sessions");
-        var archivedSessionsTarget = Path.Combine(mainHome, "archived_sessions");
-        var sessionIndexTarget = Path.Combine(mainHome, "session_index.jsonl");
-        Directory.CreateDirectory(sessionsTarget);
-        Directory.CreateDirectory(archivedSessionsTarget);
-        EnsureEmptyFileExists(sessionIndexTarget);
-
-        var manifest = new SharedChatsManifest
-        {
-            Version = 2,
-            CodexHome = mainHome,
-            SqliteHome = normalizedSqliteHome,
-            OwnsSessionsLink = true,
-            OwnsArchivedSessionsLink = true,
-            OwnsSessionIndexLink = true,
-        };
-        var manifestPath = GetSharedChatsManifestPath(launchHome);
-        _fs.WriteAllTextAtomic(manifestPath, JsonSerializer.Serialize(manifest, JsonOptions));
-
-        try
-        {
-            EnsureSharedLink(sessionsLink, sessionsTarget, isDirectory: true);
-            EnsureSharedLink(archivedSessionsLink, archivedSessionsTarget, isDirectory: true);
-            EnsureSharedLink(sessionIndexLink, sessionIndexTarget, isDirectory: false);
-        }
-        catch
-        {
-            try
-            {
-                RemoveManagedSharedConversationEntries(launchHome);
-            }
-            catch
-            {
-                // Keep the ownership marker if rollback is incomplete so the
-                // next launch can safely retry removing only these exact links.
-            }
-
-            throw;
-        }
-    }
-
-    private void RemoveManagedSharedConversationEntries(string launchHome)
-    {
-        var manifestPath = GetSharedChatsManifestPath(launchHome);
-        if (!_fs.FileExists(manifestPath))
-        {
-            return;
-        }
-
-        SharedChatsManifest? manifest;
-        try
-        {
-            manifest = JsonSerializer.Deserialize<SharedChatsManifest>(_fs.ReadAllText(manifestPath), JsonOptions);
-        }
-        catch (Exception ex)
-        {
-            throw new CodexLaunchProfileSharingException(
-                CodexLaunchProfileSharingFailureReason.ExistingProfileData,
-                "The shared-chat recovery marker is unreadable; Switchboard preserved the profile unchanged.",
-                ex);
-        }
-
-        if (manifest is null || string.IsNullOrWhiteSpace(manifest.CodexHome) || !Path.IsPathFullyQualified(manifest.CodexHome))
-        {
-            throw new CodexLaunchProfileSharingException(
-                CodexLaunchProfileSharingFailureReason.ExistingProfileData,
-                "The shared-chat recovery marker is invalid; Switchboard preserved the profile unchanged.");
-        }
-
-        if (manifest.Version < 2)
-        {
-            throw new CodexLaunchProfileSharingException(
-                CodexLaunchProfileSharingFailureReason.ExistingProfileData,
-                "The shared-chat recovery marker uses an older format; Switchboard preserved the profile unchanged.");
-        }
-
-        var previousMainHome = NormalizePath(manifest.CodexHome);
-        if (manifest.OwnsSessionsLink)
-        {
-            RemoveSharedLink(Path.Combine(launchHome, "sessions"), Path.Combine(previousMainHome, "sessions"), isDirectory: true);
-        }
-
-        if (manifest.OwnsArchivedSessionsLink)
-        {
-            RemoveSharedLink(Path.Combine(launchHome, "archived_sessions"), Path.Combine(previousMainHome, "archived_sessions"), isDirectory: true);
-        }
-
-        if (manifest.OwnsSessionIndexLink)
-        {
-            RemoveSharedLink(Path.Combine(launchHome, "session_index.jsonl"), Path.Combine(previousMainHome, "session_index.jsonl"), isDirectory: false);
-        }
-
-        _fs.Delete(manifestPath);
-    }
-
-    private static void ValidateShareLinkPath(string linkPath, bool isDirectory)
-    {
-        if (!TryGetAttributes(linkPath, out var attributes))
-        {
-            return;
-        }
-
-        if ((attributes & FileAttributes.ReparsePoint) != 0)
-        {
-            throw ExistingProfileDataException(linkPath);
-        }
-
-        var isExistingDirectory = (attributes & FileAttributes.Directory) != 0;
-        if (isExistingDirectory != isDirectory)
-        {
-            throw ExistingProfileDataException(linkPath);
-        }
-
-        if (isDirectory
-            ? Directory.EnumerateFileSystemEntries(linkPath).Any()
-            : new FileInfo(linkPath).Length > 0)
-        {
-            throw ExistingProfileDataException(linkPath);
-        }
-    }
-
-    private static void EnsureSharedLink(string linkPath, string targetPath, bool isDirectory)
-    {
-        if (TryGetAttributes(linkPath, out var attributes))
-        {
-            if ((attributes & FileAttributes.ReparsePoint) != 0)
-            {
-                // Only remove links recorded by our manifest. Accepting an
-                // unmarked matching link would make a later opt-out unlink a
-                // user-created junction that Switchboard does not own.
-                throw ExistingProfileDataException(linkPath);
-            }
-
-            var isExistingDirectory = (attributes & FileAttributes.Directory) != 0;
-            if (isExistingDirectory != isDirectory)
-            {
-                throw ExistingProfileDataException(linkPath);
-            }
-
-            if (isDirectory)
-            {
-                if (Directory.EnumerateFileSystemEntries(linkPath).Any())
-                {
-                    throw ExistingProfileDataException(linkPath);
-                }
-
-                Directory.Delete(linkPath, recursive: false);
-            }
-            else
-            {
-                if (new FileInfo(linkPath).Length > 0)
-                {
-                    throw ExistingProfileDataException(linkPath);
-                }
-
-                File.Delete(linkPath);
-            }
-        }
-
-        CreateSharedSymbolicLink(linkPath, targetPath, isDirectory);
-    }
-
-    private static void RemoveSharedLink(string linkPath, string expectedTarget, bool isDirectory)
-    {
-        if (!TryGetAttributes(linkPath, out var attributes) || (attributes & FileAttributes.ReparsePoint) == 0)
-        {
-            return;
-        }
-
-        if (!LinkTargetMatches(linkPath, expectedTarget, isDirectory))
-        {
-            throw ExistingProfileDataException(linkPath);
-        }
-
-        if (isDirectory)
-        {
-            Directory.Delete(linkPath, recursive: false);
-        }
-        else
-        {
-            File.Delete(linkPath);
-        }
-    }
-
-    private static void EnsureEmptyFileExists(string path)
-    {
-        if (Directory.Exists(path))
-        {
-            throw new IOException($"Expected a Codex history file but found a directory at '{path}'.");
-        }
-
-        if (File.Exists(path))
-        {
-            return;
-        }
-
-        try
-        {
-            using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
-        }
-        catch (IOException) when (File.Exists(path))
-        {
-            // Another Codex process created the file while this profile was prepared.
-        }
-    }
-
-    private static bool TryGetAttributes(string path, out FileAttributes attributes)
-    {
-        try
-        {
-            attributes = File.GetAttributes(path);
-            return true;
-        }
-        catch (FileNotFoundException)
-        {
-        }
-        catch (DirectoryNotFoundException)
-        {
-        }
-
-        attributes = default;
-        return false;
-    }
-
-    private static bool LinkTargetMatches(string linkPath, string expectedTarget, bool isDirectory)
-    {
-        try
-        {
-            FileSystemInfo link = isDirectory ? new DirectoryInfo(linkPath) : new FileInfo(linkPath);
-            var target = link.LinkTarget;
-            return !string.IsNullOrWhiteSpace(target) &&
-                PathsEqual(Path.GetFullPath(target, Path.GetDirectoryName(linkPath)!), expectedTarget);
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    private static void CreateSharedSymbolicLink(string linkPath, string targetPath, bool isDirectory)
-    {
-        if (!OperatingSystem.IsWindows())
-        {
-            throw new CodexLaunchProfileSharingException(
-                CodexLaunchProfileSharingFailureReason.WindowsLinkPermission,
-                "Conversation sharing is currently supported only on Windows.");
-        }
-
-        var flags = (isDirectory ? SymbolicLinkFlagDirectory : 0) | SymbolicLinkFlagAllowUnprivilegedCreate;
-        if (CreateSymbolicLinkW(linkPath, targetPath, flags))
-        {
-            return;
-        }
-
-        var error = Marshal.GetLastWin32Error();
-        if (error == ErrorInvalidParameter && CreateSymbolicLinkW(
-                linkPath,
-                targetPath,
-                isDirectory ? SymbolicLinkFlagDirectory : 0))
-        {
-            return;
-        }
-
-        error = Marshal.GetLastWin32Error();
-        if (error == ErrorAlreadyExists && LinkTargetMatches(linkPath, targetPath, isDirectory))
-        {
-            return;
-        }
-
-        var win32Exception = new Win32Exception(error);
-        if (error is ErrorPrivilegeNotHeld or 5)
-        {
-            throw new CodexLaunchProfileSharingException(
-                CodexLaunchProfileSharingFailureReason.WindowsLinkPermission,
-                "Windows did not allow the required conversation-history links to be created.",
-                win32Exception);
-        }
-
-        throw new IOException($"Could not link '{linkPath}' to the shared Codex history path.", win32Exception);
-    }
-
-    private static CodexLaunchProfileSharingException ExistingProfileDataException(string path) => new(
-        CodexLaunchProfileSharingFailureReason.ExistingProfileData,
-        $"This launch profile already contains local Codex data at '{path}'. Switchboard did not replace or merge it.");
-
-    private static bool PathsOverlap(string first, string second) =>
-        PathsEqual(first, second) || IsPathWithin(first, second) || IsPathWithin(second, first);
-
-    private static bool IsPathWithin(string parent, string candidate)
-    {
-        var relative = Path.GetRelativePath(parent, candidate);
-        return !Path.IsPathRooted(relative) &&
-            !string.Equals(relative, "..", StringComparison.Ordinal) &&
-            !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) &&
-            !relative.StartsWith(".." + Path.AltDirectorySeparatorChar, StringComparison.Ordinal);
-    }
-
-    private static bool PathsEqual(string first, string second) =>
-        string.Equals(NormalizePath(first), NormalizePath(second), StringComparison.OrdinalIgnoreCase);
-
-    private static string NormalizePath(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
-
-    private static string GetSharedChatsManifestPath(string home) => Path.Combine(home, SharedChatsManifestFileName);
-
-    private static bool CreateSymbolicLinkW(string linkPath, string targetPath, uint flags) =>
-        CreateSymbolicLinkNative(linkPath, targetPath, flags);
-
-    [DllImport("kernel32.dll", EntryPoint = "CreateSymbolicLinkW", CharSet = CharSet.Unicode, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool CreateSymbolicLinkNative(string linkPath, string targetPath, uint flags);
-
-    private static string TomlString(string value)
-        => $"\"{CodexRoutingConfigStore.TomlEscape(value)}\"";
-
-    private static void AppendTomlMap(
-        List<string> lines,
-        string tableName,
-        IReadOnlyDictionary<string, string>? values)
-    {
-        if (values is not { Count: > 0 })
-        {
-            return;
-        }
-
-        lines.Add(string.Empty);
-        lines.Add($"[{tableName}]");
-        foreach (var (key, value) in values)
-        {
-            lines.Add($"{TomlString(key)} = {TomlString(value)}");
+                "Switchboard could not safely resolve the main Codex SQLite storage path.", ex);
         }
     }
 
@@ -1817,19 +1010,6 @@ public sealed class CodexLaunchService : ICodexLaunchService
 
     private static string GetManifestPath(string home) => Path.Combine(home, ManifestFileName);
 
-    private static string ResolveWorkingDirectory(string? configuredPath)
-    {
-        var candidate = string.IsNullOrWhiteSpace(configuredPath)
-            ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
-            : Path.GetFullPath(configuredPath.Trim());
-        if (!Directory.Exists(candidate))
-        {
-            throw new InvalidOperationException($"Working directory does not exist: {candidate}");
-        }
-
-        return candidate;
-    }
-
     private static void ValidateProfile(CodexLaunchProfile profile)
     {
         if (profile.Id == Guid.Empty)
@@ -1847,115 +1027,6 @@ public sealed class CodexLaunchService : ICodexLaunchService
             profile.RuntimeKind is not (CodexLaunchRuntimeKind.Cli or CodexLaunchRuntimeKind.Desktop))
         {
             throw new InvalidOperationException("Choose a valid runtime and ChatGPT account or API provider for the launch profile.");
-        }
-    }
-
-    private static List<string> ParseArguments(string? commandLine)
-    {
-        var result = new List<string>();
-        if (string.IsNullOrWhiteSpace(commandLine))
-        {
-            return result;
-        }
-
-        var current = new StringBuilder();
-        var inQuotes = false;
-        var argumentStarted = false;
-        for (var i = 0; i < commandLine.Length;)
-        {
-            if (char.IsWhiteSpace(commandLine[i]) && !inQuotes)
-            {
-                if (argumentStarted)
-                {
-                    result.Add(current.ToString());
-                    current.Clear();
-                    argumentStarted = false;
-                }
-
-                i++;
-                continue;
-            }
-
-            var slashCount = 0;
-            while (i < commandLine.Length && commandLine[i] == '\\')
-            {
-                slashCount++;
-                i++;
-            }
-
-            if (i < commandLine.Length && commandLine[i] == '"')
-            {
-                current.Append('\\', slashCount / 2);
-                argumentStarted = true;
-                if (slashCount % 2 == 0)
-                {
-                    inQuotes = !inQuotes;
-                }
-                else
-                {
-                    current.Append('"');
-                }
-
-                i++;
-                continue;
-            }
-
-            current.Append('\\', slashCount);
-            if (i < commandLine.Length)
-            {
-                current.Append(commandLine[i++]);
-                argumentStarted = true;
-            }
-        }
-
-        if (inQuotes)
-        {
-            throw new InvalidOperationException("Arguments contain an unmatched double quote.");
-        }
-
-        if (argumentStarted)
-        {
-            result.Add(current.ToString());
-        }
-
-        return result;
-    }
-
-    private static void ValidateArguments(IEnumerable<string> arguments)
-    {
-        foreach (var argument in arguments)
-        {
-            if (argument.Equals("-m", StringComparison.OrdinalIgnoreCase) ||
-                argument.StartsWith("--model", StringComparison.OrdinalIgnoreCase) ||
-                argument.Equals("-c", StringComparison.OrdinalIgnoreCase) ||
-                argument.StartsWith("--config", StringComparison.OrdinalIgnoreCase) ||
-                argument.Equals("-p", StringComparison.OrdinalIgnoreCase) ||
-                argument.Equals("--profile", StringComparison.OrdinalIgnoreCase) ||
-                argument.StartsWith("--profile=", StringComparison.OrdinalIgnoreCase) ||
-                argument.Equals("-C", StringComparison.OrdinalIgnoreCase) ||
-                argument.Equals("--cd", StringComparison.OrdinalIgnoreCase) ||
-                argument.StartsWith("--cd=", StringComparison.OrdinalIgnoreCase) ||
-                argument.Equals("--user-data-dir", StringComparison.OrdinalIgnoreCase) ||
-                argument.StartsWith("--user-data-dir=", StringComparison.OrdinalIgnoreCase) ||
-                argument.StartsWith("--remote-debugging-address", StringComparison.OrdinalIgnoreCase) ||
-                argument.StartsWith("--remote-debugging-port", StringComparison.OrdinalIgnoreCase) ||
-                argument.StartsWith("--api-key", StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidOperationException(
-                    "A launch argument attempts to override the profile's account, model, CODEX_HOME, Electron data directory, or working directory.");
-            }
-        }
-    }
-
-    private static DateTimeOffset? TryGetStartTime(Process process)
-    {
-        try
-        {
-            return new DateTimeOffset(process.StartTime.ToUniversalTime(), TimeSpan.Zero);
-        }
-        catch
-        {
-            return null;
         }
     }
 
@@ -2023,15 +1094,10 @@ public sealed class CodexLaunchService : ICodexLaunchService
         public bool WatcherAttached { get; set; }
     }
 
-    internal static LaunchManifest? DeserializeLaunchManifest(string contents) =>
-        JsonSerializer.Deserialize<LaunchManifest>(contents, JsonOptions);
-
-    internal sealed class LaunchManifest
+    private sealed class LaunchManifest : CodexManagedLaunchRecord
     {
-        public Guid SessionId { get; set; }
         public Guid LaunchProfileId { get; set; }
         public CodexLaunchTargetKind TargetKind { get; set; }
-        public CodexLaunchRuntimeKind? RuntimeKind { get; set; }
         public Guid CredentialProfileId { get; set; }
         public Guid? CredentialOwnerId { get; set; }
         public string? CredentialRevision { get; set; }
@@ -2039,20 +1105,6 @@ public sealed class CodexLaunchService : ICodexLaunchService
         public string CredentialName { get; set; } = string.Empty;
         public string? Model { get; set; }
         public string WorkingDirectory { get; set; } = string.Empty;
-        public int ProcessId { get; set; }
-        public DateTimeOffset ProcessStartedAt { get; set; }
-        public bool? ProcessStartMayHaveBeenIssued { get; set; }
-        public DesktopExitSupervisorIdentity? DesktopExitSupervisor { get; set; }
         public string? InitialAuthFingerprint { get; set; }
-    }
-
-    private sealed class SharedChatsManifest
-    {
-        public int Version { get; set; }
-        public string CodexHome { get; set; } = string.Empty;
-        public string SqliteHome { get; set; } = string.Empty;
-        public bool OwnsSessionsLink { get; set; }
-        public bool OwnsArchivedSessionsLink { get; set; }
-        public bool OwnsSessionIndexLink { get; set; }
     }
 }

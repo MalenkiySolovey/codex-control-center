@@ -1,3 +1,4 @@
+using Codex.RuntimeKit.Lifecycle;
 using System.ComponentModel;
 using CodexSwitcher.App.Dialogs;
 using CodexSwitcher.App.Features.Launch;

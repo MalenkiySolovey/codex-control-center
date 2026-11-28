@@ -1,3 +1,4 @@
+using Codex.RuntimeKit.Configuration;
 using System.Text.Json;
 using CodexSwitcher.Core.Routing.Contracts;
 using CodexSwitcher.Infra.Codex.Routing;
@@ -81,7 +82,7 @@ public sealed class CodexRuntimeModelCatalogVerifier : ICodexRuntimeModelCatalog
             return new CodexRuntimeModelCatalogVerification(false, [], "The active profile catalog is missing from config.toml or disk.");
         }
 
-        await using var client = new CodexAppServerClient(runtime.ExecutablePath, codexHome, _registry);
+        await using var client = ControlCenterAppServer.Create(runtime.ExecutablePath, codexHome, _registry);
         try
         {
             await client.StartAsync(cancellationToken).ConfigureAwait(false);

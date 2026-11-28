@@ -20,10 +20,10 @@
     {
       "name": "codex-runtime-kit",
       "repository": "https://github.com/MalenkiySolovey/codex-runtime-kit.git",
-      "commit": "9c33ba84baddb4c751751d3768c70dada916c107",
+      "commit": "19e79977a159dc530c6640a7afa235e2ea6be22d",
       "project": "src/Codex.RuntimeKit/Codex.RuntimeKit.csproj",
       "packageId": "Codex.RuntimeKit",
-      "version": "0.1.0-preview.4"
+      "version": "0.1.0-preview.5"
     }
   ]
 }
