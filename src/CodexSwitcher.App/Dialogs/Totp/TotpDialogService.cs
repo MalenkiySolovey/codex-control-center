@@ -44,8 +44,6 @@ using CodexSwitcher.Infra.Providers.Inspection;
 using CodexSwitcher.Infra.Providers.Secrets;
 using CodexSwitcher.Infra.Providers.Storage;
 using CodexSwitcher.Infra.Scheduling;
-using CodexSwitcher.Infra.Security.Dpapi;
-using CodexSwitcher.Infra.Security.Hardening;
 using CodexSwitcher.Infra.Security.Totp;
 using CodexSwitcher.Infra.Settings;
 using System;
@@ -242,7 +240,7 @@ public sealed class TotpDialogService : CommonDialogService, ITotpDialogService
 
             var secretText = passwordBox.Password?.Trim();
             string? err = null;
-            if (string.IsNullOrWhiteSpace(secretText) || !CodexSwitcher.Core.Security.Totp.Totp.TryParse(secretText, out _, out err))
+            if (string.IsNullOrWhiteSpace(secretText) || !CodexSwitcher.Core.Security.Totp.Totp.TryValidate(secretText, out err))
             {
                 args.Cancel = true;
                 errorText.Text = err ?? _loc.TotpInvalid;

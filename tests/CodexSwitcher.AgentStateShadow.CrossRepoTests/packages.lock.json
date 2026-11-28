@@ -58,6 +58,16 @@
         "resolved": "13.0.3",
         "contentHash": "HrC5BXdl00IP9zeV+0Z848QWPAoCr9P3bDEZguI+gkLcBKAOxix/tLEAAHC+UvDNPv4a2d18lOReHMOagPa+zQ=="
       },
+      "Otp.NET": {
+        "type": "Transitive",
+        "resolved": "1.4.1",
+        "contentHash": "UXjZ80T6BfVACJWmEcz4UFZ93hwX3STKojKvVpPk3qUhubjnLwIiZMsI4Hh91HhYxC0JlatNdNrVK2wkv4O9/Q=="
+      },
+      "System.Security.Cryptography.ProtectedData": {
+        "type": "Transitive",
+        "resolved": "9.0.0",
+        "contentHash": "CJW+x/F6fmRQ7N6K8paasTw9PDZp4t7G76UjGNlSDgoHPF0h08vTzLYbLZpOLEJSg35d5wy2jCXGo84EN05DpQ=="
+      },
       "xunit.abstractions": {
         "type": "Transitive",
         "resolved": "2.0.3",
@@ -102,17 +112,18 @@
         "type": "Project",
         "dependencies": {
           "ChatGpt.Accounts": "[0.1.0-preview.3, )",
-          "Codex.RuntimeKit": "[0.1.0-preview.5, )",
+          "Codex.RuntimeKit": "[0.1.0-preview.6, )",
+          "Credential.VaultKit": "[0.1.0-preview.1, )",
           "Llm.ProviderKit": "[0.1.0-preview.7, )"
         }
       },
       "codexswitcher.infra": {
         "type": "Project",
         "dependencies": {
-          "Codex.RuntimeKit": "[0.1.0-preview.5, )",
+          "Codex.RuntimeKit": "[0.1.0-preview.6, )",
           "CodexSwitcher.Core": "[1.0.0, )",
-          "Llm.ProviderKit": "[0.1.0-preview.7, )",
-          "System.Security.Cryptography.ProtectedData": "[9.0.0, )"
+          "Credential.VaultKit": "[0.1.0-preview.1, )",
+          "Llm.ProviderKit": "[0.1.0-preview.7, )"
         }
       },
       "ChatGpt.Accounts": {
@@ -123,11 +134,21 @@
       },
       "Codex.RuntimeKit": {
         "type": "CentralTransitive",
-        "requested": "[0.1.0-preview.5, )",
-        "resolved": "0.1.0-preview.5",
-        "contentHash": "WGNEZ+YhfpV2VKoJ1ij5+VmT7rqEQQyfwdad6shUcK+uxWNRmu7uRHbePiXN/MJX39lZXINB90yRgCGAAMnXSw==",
+        "requested": "[0.1.0-preview.6, )",
+        "resolved": "0.1.0-preview.6",
+        "contentHash": "xZzf+185/WGcoIvqYQr7OguoeHD7DdyFODj381A6YRZ0JIovskSJzT0iBL8WqN7GKmNkoQn9gIdc1LvbrPbe/Q==",
         "dependencies": {
           "Esprima": "3.0.6"
+        }
+      },
+      "Credential.VaultKit": {
+        "type": "CentralTransitive",
+        "requested": "[0.1.0-preview.1, )",
+        "resolved": "0.1.0-preview.1",
+        "contentHash": "/BDl9/mjPD2C4wXifxKFImSH/wwirzFCnafzitlNQM75PCf0dS955yg0w8z8sJpERZAwaxG76QaS6RzW2Oiqlw==",
+        "dependencies": {
+          "Otp.NET": "1.4.1",
+          "System.Security.Cryptography.ProtectedData": "9.0.0"
         }
       },
       "Llm.ProviderKit": {
@@ -135,12 +156,6 @@
         "requested": "[0.1.0-preview.7, )",
         "resolved": "0.1.0-preview.7",
         "contentHash": "Mk4TzoswUGDd5S0sqwyllGVD1Rz/w6N+gi8zWOMB05P+9vkGmuhwiwVR6Jj8xpmq8sHcCa0cAFTojiwhu8+NLw=="
-      },
-      "System.Security.Cryptography.ProtectedData": {
-        "type": "CentralTransitive",
-        "requested": "[9.0.0, )",
-        "resolved": "9.0.0",
-        "contentHash": "CJW+x/F6fmRQ7N6K8paasTw9PDZp4t7G76UjGNlSDgoHPF0h08vTzLYbLZpOLEJSg35d5wy2jCXGo84EN05DpQ=="
       }
     }
   }

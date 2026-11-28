@@ -1,3 +1,4 @@
+global using Credential.VaultKit;
 global using CodexSwitcher.Core.Accounts.Contracts;
 global using CodexSwitcher.Core.Accounts.Formatting;
 global using CodexSwitcher.Core.Accounts.Models;
@@ -45,7 +46,5 @@ global using CodexSwitcher.Infra.Providers.Inspection;
 global using CodexSwitcher.Infra.Providers.Secrets;
 global using CodexSwitcher.Infra.Providers.Storage;
 global using CodexSwitcher.Infra.Scheduling;
-global using CodexSwitcher.Infra.Security.Dpapi;
-global using CodexSwitcher.Infra.Security.Hardening;
 global using CodexSwitcher.Infra.Security.Totp;
 global using CodexSwitcher.Infra.Settings;

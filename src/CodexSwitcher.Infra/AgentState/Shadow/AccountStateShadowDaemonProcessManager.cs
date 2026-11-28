@@ -1,8 +1,8 @@
+using Credential.VaultKit;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using CodexSwitcher.Infra.Common.Paths;
-using CodexSwitcher.Infra.Security.Hardening;
 
 namespace CodexSwitcher.Infra.AgentState.Shadow;
 
@@ -365,7 +365,7 @@ internal sealed class AccountStateShadowDaemonProcessManager : IAccountStateShad
 
     private void EnsureShadowDataDirectory()
     {
-        if (!DirectoryHardening.TryRestrictToCurrentUser(_dataDirectory))
+        if (!WindowsSecretDirectory.TryRestrictToCurrentUser(_dataDirectory))
             throw new AccountStateShadowUnavailableException();
     }
 

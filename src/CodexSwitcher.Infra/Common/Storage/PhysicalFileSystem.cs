@@ -44,11 +44,10 @@ using CodexSwitcher.Infra.Providers.Inspection;
 using CodexSwitcher.Infra.Providers.Secrets;
 using CodexSwitcher.Infra.Providers.Storage;
 using CodexSwitcher.Infra.Scheduling;
-using CodexSwitcher.Infra.Security.Dpapi;
-using CodexSwitcher.Infra.Security.Hardening;
 using CodexSwitcher.Infra.Security.Totp;
 using CodexSwitcher.Infra.Settings;
 using System.Text;
+using Credential.VaultKit;
 
 namespace CodexSwitcher.Infra.Common.Storage;
 
@@ -71,36 +70,7 @@ public sealed class PhysicalFileSystem : IFileSystem
 
     public string ReadAllText(string path) => File.ReadAllText(path, Utf8NoBom);
 
-    public void WriteAllBytesAtomic(string path, byte[] contents)
-    {
-        ArgumentNullException.ThrowIfNull(contents);
-        var dir = Path.GetDirectoryName(Path.GetFullPath(path));
-        if (!string.IsNullOrEmpty(dir))
-            Directory.CreateDirectory(dir);
-
-        // Arquivo temporário no MESMO diretório (mesmo volume) para que o move seja atômico.
-        var tempPath = path + ".tmp-" + Guid.NewGuid().ToString("N");
-        try
-        {
-            using (var fs = new FileStream(
-                tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None,
-                bufferSize: 4096, FileOptions.WriteThrough))
-            {
-                fs.Write(contents, 0, contents.Length);
-                fs.Flush(flushToDisk: true);
-            }
-
-            // Move-replace atômico no mesmo volume (MoveFileEx/REPLACE_EXISTING no Windows).
-            File.Move(tempPath, path, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(tempPath))
-            {
-                try { File.Delete(tempPath); } catch (IOException) { /* lixo temporário; ignorar */ }
-            }
-        }
-    }
+    public void WriteAllBytesAtomic(string path, byte[] contents) => AtomicFile.Write(path, contents);
 
     public void WriteAllTextAtomic(string path, string contents) =>
         WriteAllBytesAtomic(path, Utf8NoBom.GetBytes(contents ?? string.Empty));

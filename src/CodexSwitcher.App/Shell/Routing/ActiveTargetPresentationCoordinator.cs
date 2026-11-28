@@ -41,8 +41,6 @@ using CodexSwitcher.Infra.Providers.Inspection;
 using CodexSwitcher.Infra.Providers.Secrets;
 using CodexSwitcher.Infra.Providers.Storage;
 using CodexSwitcher.Infra.Scheduling;
-using CodexSwitcher.Infra.Security.Dpapi;
-using CodexSwitcher.Infra.Security.Hardening;
 using CodexSwitcher.Infra.Security.Totp;
 using CodexSwitcher.Infra.Settings;
 using CodexSwitcher.Core.Routing.Contracts;

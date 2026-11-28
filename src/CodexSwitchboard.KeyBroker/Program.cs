@@ -1,180 +1,122 @@
-using CodexSwitcher.Core.Accounts.Contracts;
-using CodexSwitcher.Core.Accounts.Formatting;
-using CodexSwitcher.Core.Accounts.Models;
-using CodexSwitcher.Core.Accounts.Services;
-using CodexSwitcher.Core.Common.Dispatcher;
-using CodexSwitcher.Core.Common.Enums;
-using CodexSwitcher.Core.Common.Environment;
-using CodexSwitcher.Core.Common.Errors;
-using CodexSwitcher.Core.Common.Lifecycle;
-using CodexSwitcher.Core.Common.Logging;
-using CodexSwitcher.Core.Common.Storage;
-using CodexSwitcher.Core.Common.Time;
-using CodexSwitcher.Core.Providers.Catalog;
-using CodexSwitcher.Core.Providers.Contracts;
-using CodexSwitcher.Core.Providers.Models;
-using CodexSwitcher.Core.Providers.Services;
-using CodexSwitcher.Core.Routing.Contracts;
-using CodexSwitcher.Core.Routing.Models;
-using CodexSwitcher.Core.Routing.Services;
-using CodexSwitcher.Core.Security.Secrets;
-using CodexSwitcher.Core.Security.Totp;
-using CodexSwitcher.Core.Security.Verification;
-using CodexSwitcher.Core.Settings.Contracts;
-using CodexSwitcher.Core.Settings.Models;
-using CodexSwitcher.Core.Threads.Contracts;
-using CodexSwitcher.Core.Threads.Models;
-using CodexSwitcher.Core.Transfer.Contracts;
-using CodexSwitcher.Core.Transfer.Models;
-using CodexSwitcher.Core.Transfer.Services;
-using CodexSwitcher.Core.Usage.Contracts;
-using CodexSwitcher.Core.Usage.Formatting;
-using CodexSwitcher.Core.Usage.Models;
-using CodexSwitcher.Core.Usage.Services;
-using CodexSwitcher.Infra.Accounts.Storage;
-using CodexSwitcher.Infra.Codex.Routing;
-using CodexSwitcher.Infra.Codex.Runtime;
-using CodexSwitcher.Infra.Codex.Threads;
-using CodexSwitcher.Infra.Codex.Usage;
-using CodexSwitcher.Infra.Common.Logging;
+using System.Globalization;
+using System.Text;
 using CodexSwitcher.Infra.Common.Paths;
 using CodexSwitcher.Infra.Common.Storage;
-using CodexSwitcher.Infra.Common.Time;
-using CodexSwitcher.Infra.Providers.Inspection;
 using CodexSwitcher.Infra.Providers.Secrets;
-using CodexSwitcher.Infra.Providers.Storage;
-using CodexSwitcher.Infra.Scheduling;
-using CodexSwitcher.Infra.Security.Dpapi;
-using CodexSwitcher.Infra.Security.Hardening;
-using CodexSwitcher.Infra.Security.Totp;
-using CodexSwitcher.Infra.Settings;
-using System.Security.Cryptography;
-using System.Text;
-using System.Text.Json;
+using Credential.VaultKit;
+using Credential.VaultKit.Broker;
 
 namespace CodexSwitchboard.KeyBroker;
 
-/// <summary>
-/// Production Key Broker console executable for Codex CLI auth.command bearer delivery.
-/// Strictly minimal:
-/// - Never contacts any network endpoint
-/// - Never touches config.toml or auth.json
-/// - Protocol stdout: ONLY the raw API key + newline on success
-/// - Stderr: sanitized failure messages only
-/// - Zeroes mutable secret buffers immediately
-/// </summary>
+/// <summary>One-shot Codex auth.command adapter. Success writes one token line to the inherited pipe.</summary>
 public static class Program
 {
     public static int Main(string[] args)
     {
-        Guid keyId;
-        try
-        {
-            if (!TryParseKeyId(args, out keyId))
-            {
-                Console.Error.WriteLine("Error: Invalid arguments. Expected: --key-id <GUID>");
-                return 1;
-            }
-        }
-        catch
-        {
-            Console.Error.WriteLine("Error: Argument parsing error.");
-            return 1;
-        }
+        var keyOption = ReadOption(args, "--key-id", out _);
+        if (!Guid.TryParse(keyOption, out var keyId))
+            return Fail(1, "Invalid arguments. Expected: --key-id <GUID>");
+        var expectedRevision = ReadOption(args, "--revision", out var revisionSpecified);
+        if (revisionSpecified && !IsRevision(expectedRevision))
+            return Fail(1, "Invalid credential revision.");
 
         try
         {
-            var appPaths = new AppPaths();
-            var keyPath = appPaths.GetApiKeyPath(keyId);
+            if (!WindowsInheritedPipePeer.TryAuthenticateStdout(out var peer))
+                return Fail(7, "Key broker caller could not be verified.");
 
-            if (!File.Exists(keyPath))
+            var paths = expectedRevision is null ? new AppPaths() : GetInstalledPaths();
+            var store = new ApiKeySecretStore(
+                new DpapiSecretProtector(), new PhysicalFileSystem(), paths.ApiKeysDir, legacyKeysDir: paths.LegacyApiKeysDir);
+            var reference = new SecretReference(keyId);
+            var initial = store.ReadForBroker(reference);
+            if (initial is null)
+                return Fail(3, "API key credential not found.");
+            if (expectedRevision is not null && !string.Equals(initial.Revision, expectedRevision, StringComparison.Ordinal))
+                return Fail(7, "The credential changed. Start a new managed session.");
+
+            var broker = new SecretBroker(id =>
             {
-                appPaths.MigrateLegacyApiKeyIfNeeded(keyId);
-            }
+                var snapshot = store.ReadForBroker(id);
+                if (snapshot is null)
+                    return null;
+                var token = snapshot.Value.Trim();
+                if (token.Any(char.IsControl))
+                    throw new SecretTextException(SecretTextError.InvalidFormat);
+                return new BrokerSecret(Encoding.UTF8.GetBytes(token), snapshot.ContentRevision);
+            });
+            var grant = broker.Authorize(peer, reference, initial.ContentRevision);
+            if (!WindowsInheritedPipePeer.TryAuthenticateStdout(out var verifiedPeer))
+                return Fail(7, "Key broker caller could not be verified.");
 
-            if (!File.Exists(keyPath))
+            var (status, secret) = broker.Redeem(grant, verifiedPeer);
+            using (secret)
             {
-                Console.Error.WriteLine("Error: API key credential not found.");
-                return 3;
-            }
+                if (status == BrokerStatus.Missing)
+                    return Fail(3, "API key credential not found.");
+                if (secret is null)
+                    return Fail(7, "Key broker authorization failed.");
 
-            var cipherBytes = File.ReadAllBytes(keyPath);
-            byte[] plaintextBytes;
-            try
-            {
-                plaintextBytes = ProtectedData.Unprotect(cipherBytes, null, DataProtectionScope.CurrentUser);
-            }
-            catch (CryptographicException)
-            {
-                Console.Error.WriteLine("Error: Failed to decrypt API key credential via DPAPI.");
-                return 4;
-            }
-
-            try
-            {
-                using var doc = JsonDocument.Parse(plaintextBytes);
-                if (!doc.RootElement.TryGetProperty("apiKey", out var keyProp) ||
-                    keyProp.ValueKind != JsonValueKind.String)
-                {
-                    Console.Error.WriteLine("Error: Malformed API key credential blob.");
-                    return 5;
-                }
-
-                var keyString = keyProp.GetString();
-                if (string.IsNullOrWhiteSpace(keyString))
-                {
-                    Console.Error.WriteLine("Error: Empty API key credential.");
-                    return 6;
-                }
-
-                // Write raw token bytes followed by newline directly to stdout stream
-                var tokenBytes = Encoding.UTF8.GetBytes(keyString.Trim());
-                try
-                {
-                    using var stdout = Console.OpenStandardOutput();
-                    stdout.Write(tokenBytes);
-                    stdout.WriteByte((byte)'\n');
-                    stdout.Flush();
-                }
-                finally
-                {
-                    CryptographicOperations.ZeroMemory(tokenBytes);
-                }
-
+                using var stdout = Console.OpenStandardOutput();
+                stdout.Write(secret.Bytes);
+                stdout.WriteByte((byte)'\n');
+                stdout.Flush();
                 return 0;
             }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(plaintextBytes);
-            }
         }
-        catch (Exception ex)
+        catch (SecretDecryptionException)
         {
-            Console.Error.WriteLine($"Error: Key broker failure: {ex.GetType().Name}");
-            return 7;
+            return Fail(4, "Failed to decrypt API key credential via DPAPI.");
+        }
+        catch (SecretTextException ex) when (ex.Error == SecretTextError.EmptyValue)
+        {
+            return Fail(6, "Empty API key credential.");
+        }
+        catch (SecretTextException)
+        {
+            return Fail(5, "Malformed API key credential blob.");
+        }
+        catch (Exception)
+        {
+            return Fail(7, "Key broker operation failed.");
         }
     }
 
-    private static bool TryParseKeyId(string[] args, out Guid keyId)
+    private static int Fail(int exitCode, string message)
     {
-        keyId = default;
-        if (args.Length == 0)
+        Console.Error.WriteLine($"Error: {message}");
+        return exitCode;
+    }
+
+    private static AppPaths GetInstalledPaths()
+    {
+        var directory = Path.GetDirectoryName(Environment.ProcessPath);
+        if (directory is null || !string.Equals(Path.GetFileName(directory), "broker", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The managed broker installation path is invalid.");
+        return new AppPaths(root: Path.GetDirectoryName(directory)!);
+    }
+
+    private static bool IsRevision(string? revision)
+    {
+        if (revision is null)
             return false;
+        if (revision.StartsWith("v2:", StringComparison.Ordinal))
+            return Guid.TryParseExact(revision.AsSpan(3), "N", out _);
+        return revision.StartsWith("legacy:", StringComparison.Ordinal) &&
+               long.TryParse(revision.AsSpan(7), NumberStyles.None, CultureInfo.InvariantCulture, out _);
+    }
 
-        for (var i = 0; i < args.Length; i++)
+    private static string? ReadOption(string[] args, string option, out bool specified)
+    {
+        specified = true;
+        for (var index = 0; index < args.Length; index++)
         {
-            if (string.Equals(args[i], "--key-id", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
-            {
-                return Guid.TryParse(args[i + 1], out keyId);
-            }
-
-            if (args[i].StartsWith("--key-id=", StringComparison.OrdinalIgnoreCase))
-            {
-                var val = args[i]["--key-id=".Length..];
-                return Guid.TryParse(val, out keyId);
-            }
+            if (string.Equals(args[index], option, StringComparison.OrdinalIgnoreCase))
+                return index + 1 < args.Length ? args[index + 1] : null;
+            if (args[index].StartsWith(option + "=", StringComparison.OrdinalIgnoreCase))
+                return args[index][(option.Length + 1)..];
         }
-
-        return false;
+        specified = false;
+        return null;
     }
 }

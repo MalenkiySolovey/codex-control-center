@@ -8,6 +8,7 @@
   <ItemGroup>
     <PackageReference Include="ChatGpt.Accounts" />
     <PackageReference Include="Codex.RuntimeKit" />
+    <PackageReference Include="Credential.VaultKit" />
     <PackageReference Include="Llm.ProviderKit" />
   </ItemGroup>
 

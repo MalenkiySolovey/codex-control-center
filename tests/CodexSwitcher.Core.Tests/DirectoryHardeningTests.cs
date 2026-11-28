@@ -8,7 +8,7 @@ public sealed class DirectoryHardeningTests
     [Fact]
     public void RestrictToCurrentUserSecuresOwnedDirectoryWithModifyOnlyAcl()
     {
-        var root = Path.Combine(Path.GetTempPath(), $"CodexSwitcher.DirectoryHardening.{Guid.NewGuid():N}");
+        var root = Path.Combine(Path.GetTempPath(), $"CodexSwitcher.WindowsSecretDirectory.{Guid.NewGuid():N}");
         Directory.CreateDirectory(root);
 
         try
@@ -71,7 +71,7 @@ public sealed class DirectoryHardeningTests
                 existingRule => existingRule.IdentityReference.Equals(authenticatedUsers) &&
                                 (existingRule.FileSystemRights & FileSystemRights.Modify) == FileSystemRights.Modify);
 
-            DirectoryHardening.RestrictToCurrentUser(profileHome);
+            WindowsSecretDirectory.RestrictToCurrentUser(profileHome);
 
             var secured = profileInfo.GetAccessControl();
             Assert.True(secured.AreAccessRulesProtected);
@@ -81,7 +81,7 @@ public sealed class DirectoryHardeningTests
             Assert.Equal(user, onlyRule.IdentityReference);
             Assert.Equal(FileSystemRights.FullControl, onlyRule.FileSystemRights);
 
-            DirectoryHardening.RestrictToCurrentUser(profileHome);
+            WindowsSecretDirectory.RestrictToCurrentUser(profileHome);
 
             Assert.Equal(secured.GetSecurityDescriptorSddlForm(AccessControlSections.Access | AccessControlSections.Owner),
                 profileInfo.GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.Access | AccessControlSections.Owner));

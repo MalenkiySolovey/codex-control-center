@@ -8,7 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\CodexSwitcher.Core\CodexSwitcher.Core.csproj" />
+    <PackageReference Include="Credential.VaultKit" />
     <ProjectReference Include="..\CodexSwitcher.Infra\CodexSwitcher.Infra.csproj" />
   </ItemGroup>
 

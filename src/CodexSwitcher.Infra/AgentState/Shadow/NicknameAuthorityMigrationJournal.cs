@@ -1,8 +1,8 @@
+using Credential.VaultKit;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using CodexSwitcher.Core.Common.Storage;
 using CodexSwitcher.Infra.Common.Paths;
-using CodexSwitcher.Infra.Security.Hardening;
 
 namespace CodexSwitcher.Infra.AgentState.Shadow;
 
@@ -69,7 +69,7 @@ internal sealed class NicknameAuthorityMigrationJournal
     {
         ArgumentNullException.ThrowIfNull(journal);
         Validate(journal);
-        if (!DirectoryHardening.TryRestrictToCurrentUser(_directory))
+        if (!WindowsSecretDirectory.TryRestrictToCurrentUser(_directory))
             throw new UnauthorizedAccessException("The nickname authority journal directory is not private.");
 
         var json = JsonSerializer.Serialize(journal, JsonOptions);

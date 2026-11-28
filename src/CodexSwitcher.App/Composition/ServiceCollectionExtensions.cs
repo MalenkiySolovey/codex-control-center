@@ -1,3 +1,4 @@
+using Credential.VaultKit;
 using Codex.RuntimeKit.Configuration;
 using CodexSwitcher.App.Dialogs;
 using CodexSwitcher.App.Dialogs.Accounts;
@@ -51,8 +52,6 @@ using CodexSwitcher.Infra.Common.Time;
 using CodexSwitcher.Infra.Providers.Inspection;
 using CodexSwitcher.Infra.Providers.Secrets;
 using CodexSwitcher.Infra.Providers.Storage;
-using CodexSwitcher.Infra.Security.Dpapi;
-using CodexSwitcher.Infra.Security.Hardening;
 using CodexSwitcher.Infra.Security.Totp;
 using CodexSwitcher.Infra.Settings;
 using Microsoft.Extensions.DependencyInjection;
@@ -130,6 +129,7 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<IVaultService>(),
             sp.GetRequiredService<IProfileOperationCoordinator>(),
             sp.GetRequiredService<IApiKeySecretStore>(),
+            sp.GetRequiredService<IKeyBrokerInstaller>(),
             sp.GetRequiredService<ICodexRuntimeResolver>(),
             sp.GetRequiredService<ICodexRuntimeModelCatalogVerifier>(),
             sp.GetRequiredService<ICodexModelCatalogService>(),
@@ -201,7 +201,8 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<ISecretProtector>(),
             sp.GetRequiredService<IFileSystem>(),
             paths.ApiKeysDir,
-            sp.GetRequiredService<IProfileOperationCoordinator>()));
+            sp.GetRequiredService<IProfileOperationCoordinator>(),
+            paths.LegacyApiKeysDir));
 
         services.AddSingleton<ITotpCredentialStore>(sp => new TotpCredentialStore(
             sp.GetRequiredService<ISecretProtector>(),

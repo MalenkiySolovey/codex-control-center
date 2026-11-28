@@ -43,8 +43,7 @@ using CodexSwitcher.Infra.Providers.Inspection;
 using CodexSwitcher.Infra.Providers.Secrets;
 using CodexSwitcher.Infra.Providers.Storage;
 using CodexSwitcher.Infra.Scheduling;
-using CodexSwitcher.Infra.Security.Dpapi;
-using CodexSwitcher.Infra.Security.Hardening;
+using Credential.VaultKit;
 using CodexSwitcher.Infra.Security.Totp;
 using CodexSwitcher.Infra.Settings;
 using System.Security.Cryptography;
@@ -80,7 +79,7 @@ public static class MaintainerKeyStore
         if (!string.IsNullOrEmpty(dir))
         {
             Directory.CreateDirectory(dir);
-            DirectoryHardening.TryRestrictToCurrentUser(dir);
+            WindowsSecretDirectory.TryRestrictToCurrentUser(dir);
         }
 
         var pkcs8Bytes = key.ExportPkcs8PrivateKey();

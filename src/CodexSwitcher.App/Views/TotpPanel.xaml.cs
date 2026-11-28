@@ -44,8 +44,6 @@ using CodexSwitcher.Infra.Providers.Inspection;
 using CodexSwitcher.Infra.Providers.Secrets;
 using CodexSwitcher.Infra.Providers.Storage;
 using CodexSwitcher.Infra.Scheduling;
-using CodexSwitcher.Infra.Security.Dpapi;
-using CodexSwitcher.Infra.Security.Hardening;
 using CodexSwitcher.Infra.Security.Totp;
 using CodexSwitcher.Infra.Settings;
 using CodexSwitcher.App.Localization;
@@ -88,15 +86,23 @@ public sealed partial class TotpPanel : UserControl
     }
 
     /// <summary>Para o timer quando o host (janela ou popup) é definitivamente descartado.</summary>
-    internal void StopTimer() => _timer.Stop();
+    internal void StopTimer()
+    {
+        _timer.Stop();
+        _secret?.Dispose();
+        _secret = null;
+        _currentCode = string.Empty;
+    }
 
     private void OnSecretChanged(object sender, RoutedEventArgs e)
     {
+        _secret?.Dispose();
+        _secret = null;
+        _currentCode = string.Empty;
         var text = SecretBox.Password;
 
         if (string.IsNullOrWhiteSpace(text))
         {
-            _secret = null;
             _timer.Stop();
             ErrorText.Visibility = Visibility.Collapsed;
             ShowCode(false);
@@ -107,7 +113,7 @@ public sealed partial class TotpPanel : UserControl
         {
             _secret = parsed;
             ErrorText.Visibility = Visibility.Collapsed;
-            AccountText.Text = DescribeAccount(parsed!);
+            AccountText.Text = DescribeAccount(parsed);
             AccountText.Visibility = string.IsNullOrEmpty(AccountText.Text) ? Visibility.Collapsed : Visibility.Visible;
             ShowCode(true);
             Render();
@@ -115,7 +121,6 @@ public sealed partial class TotpPanel : UserControl
         }
         else
         {
-            _secret = null;
             _timer.Stop();
             ShowCode(false);
             ErrorText.Text = _loc.TotpInvalid;

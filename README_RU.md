@@ -242,7 +242,8 @@ dotnet run --project src/CodexSwitcher.Cli -- completion powershell
 ## Сборка из исходного кода
 
 ### Предварительные требования
-- [.NET 10 SDK (x64)](https://dotnet.microsoft.com/download/dotnet/10.0), зафиксированный через `global.json` (`10.0.102` с `latestPatch`).
+- Версия .NET SDK указана в `global.json`. [Загрузки .NET](https://dotnet.microsoft.com/download/dotnet/10.0)
+- Для сборки пакета из зафиксированного коммита нужен доступ на чтение к приватному репозиторию Credential VaultKit. Доверенные задания CI используют ключ с доступом на чтение только к VaultKit.
 
 ### 1. Проверка качества (одна команда разработчика)
 Запуск всех пороговых шлюзов качества (восстановление по lock-файлам, проверка форматирования, аудит уязвимостей зависимостей, Release-сборка с предупреждениями как ошибками и полный набор из 984 тестов):
@@ -256,8 +257,10 @@ powershell -ExecutionPolicy Bypass -File eng/quality/verify.ps1
 git clone https://github.com/MalenkiySolovey/codex-control-center.git
 cd codex-control-center
 
-# Восстановление зависимостей NuGet в заблокированном режиме
-dotnet restore CodexSwitcher.slnx --locked-mode
+# Подготовка зафиксированных каталога и пакетов, затем восстановление по lock-файлам
+pwsh -NoProfile -File eng/catalog/sync-provider-catalog.ps1
+powershell -ExecutionPolicy Bypass -File eng/packages/bootstrap-external-kits.ps1
+dotnet restore CodexSwitcher.slnx --configfile artifacts/external-kits/NuGet.Config --locked-mode -p:Configuration=Release
 
 # Сборка проекта в конфигурации Release
 dotnet build CodexSwitcher.slnx -c Release --no-restore

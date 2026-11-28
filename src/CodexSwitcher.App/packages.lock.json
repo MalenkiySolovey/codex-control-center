@@ -4,9 +4,9 @@
     "net10.0-windows10.0.19041": {
       "Codex.RuntimeKit": {
         "type": "Direct",
-        "requested": "[0.1.0-preview.5, )",
-        "resolved": "0.1.0-preview.5",
-        "contentHash": "WGNEZ+YhfpV2VKoJ1ij5+VmT7rqEQQyfwdad6shUcK+uxWNRmu7uRHbePiXN/MJX39lZXINB90yRgCGAAMnXSw==",
+        "requested": "[0.1.0-preview.6, )",
+        "resolved": "0.1.0-preview.6",
+        "contentHash": "xZzf+185/WGcoIvqYQr7OguoeHD7DdyFODj381A6YRZ0JIovskSJzT0iBL8WqN7GKmNkoQn9gIdc1LvbrPbe/Q==",
         "dependencies": {
           "Esprima": "3.0.6"
         }
@@ -454,6 +454,11 @@
           "Microsoft.WindowsAppSDK.InteractiveExperiences": "2.0.15"
         }
       },
+      "Otp.NET": {
+        "type": "Transitive",
+        "resolved": "1.4.1",
+        "contentHash": "UXjZ80T6BfVACJWmEcz4UFZ93hwX3STKojKvVpPk3qUhubjnLwIiZMsI4Hh91HhYxC0JlatNdNrVK2wkv4O9/Q=="
+      },
       "System.Diagnostics.EventLog": {
         "type": "Transitive",
         "resolved": "10.0.9",
@@ -472,21 +477,27 @@
         "resolved": "9.0.0",
         "contentHash": "hyJB4UlpAi19Xr9AXzu2NuagKC4lPfHObNMEAA0HmqFz2rX7wKgzeYzO/jM/eBHDhnUGFFEjk5cOoJaxqg5J4A=="
       },
+      "System.Security.Cryptography.ProtectedData": {
+        "type": "Transitive",
+        "resolved": "9.0.0",
+        "contentHash": "CJW+x/F6fmRQ7N6K8paasTw9PDZp4t7G76UjGNlSDgoHPF0h08vTzLYbLZpOLEJSg35d5wy2jCXGo84EN05DpQ=="
+      },
       "codexswitcher.core": {
         "type": "Project",
         "dependencies": {
           "ChatGpt.Accounts": "[0.1.0-preview.3, )",
-          "Codex.RuntimeKit": "[0.1.0-preview.5, )",
+          "Codex.RuntimeKit": "[0.1.0-preview.6, )",
+          "Credential.VaultKit": "[0.1.0-preview.1, )",
           "Llm.ProviderKit": "[0.1.0-preview.7, )"
         }
       },
       "codexswitcher.infra": {
         "type": "Project",
         "dependencies": {
-          "Codex.RuntimeKit": "[0.1.0-preview.5, )",
+          "Codex.RuntimeKit": "[0.1.0-preview.6, )",
           "CodexSwitcher.Core": "[1.0.0, )",
-          "Llm.ProviderKit": "[0.1.0-preview.7, )",
-          "System.Security.Cryptography.ProtectedData": "[9.0.0, )"
+          "Credential.VaultKit": "[0.1.0-preview.1, )",
+          "Llm.ProviderKit": "[0.1.0-preview.7, )"
         }
       },
       "ChatGpt.Accounts": {
@@ -495,17 +506,21 @@
         "resolved": "0.1.0-preview.3",
         "contentHash": "R2AN9RV3ijKJX3I8AavSaJ/1O1y+GgqkexzL0hs0jbozRZrAi/CI6eRih1fStvNZOnAqtE8SnyzdmboTxpU7zA=="
       },
+      "Credential.VaultKit": {
+        "type": "CentralTransitive",
+        "requested": "[0.1.0-preview.1, )",
+        "resolved": "0.1.0-preview.1",
+        "contentHash": "/BDl9/mjPD2C4wXifxKFImSH/wwirzFCnafzitlNQM75PCf0dS955yg0w8z8sJpERZAwaxG76QaS6RzW2Oiqlw==",
+        "dependencies": {
+          "Otp.NET": "1.4.1",
+          "System.Security.Cryptography.ProtectedData": "9.0.0"
+        }
+      },
       "Llm.ProviderKit": {
         "type": "CentralTransitive",
         "requested": "[0.1.0-preview.7, )",
         "resolved": "0.1.0-preview.7",
         "contentHash": "Mk4TzoswUGDd5S0sqwyllGVD1Rz/w6N+gi8zWOMB05P+9vkGmuhwiwVR6Jj8xpmq8sHcCa0cAFTojiwhu8+NLw=="
-      },
-      "System.Security.Cryptography.ProtectedData": {
-        "type": "CentralTransitive",
-        "requested": "[9.0.0, )",
-        "resolved": "9.0.0",
-        "contentHash": "CJW+x/F6fmRQ7N6K8paasTw9PDZp4t7G76UjGNlSDgoHPF0h08vTzLYbLZpOLEJSg35d5wy2jCXGo84EN05DpQ=="
       }
     },
     "net10.0-windows10.0.19041/win-x64": {

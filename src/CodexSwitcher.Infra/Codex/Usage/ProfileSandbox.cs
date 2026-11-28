@@ -1,3 +1,4 @@
+using Credential.VaultKit;
 using Codex.RuntimeKit.Configuration;
 
 using CodexSwitcher.Core.Accounts.Contracts;
@@ -46,8 +47,6 @@ using CodexSwitcher.Infra.Providers.Inspection;
 using CodexSwitcher.Infra.Providers.Secrets;
 using CodexSwitcher.Infra.Providers.Storage;
 using CodexSwitcher.Infra.Scheduling;
-using CodexSwitcher.Infra.Security.Dpapi;
-using CodexSwitcher.Infra.Security.Hardening;
 using CodexSwitcher.Infra.Security.Totp;
 using CodexSwitcher.Infra.Settings;
 namespace CodexSwitcher.Infra.Codex.Usage;
@@ -86,13 +85,13 @@ public sealed class ProfileSandbox : IAsyncDisposable, IDisposable
         ArgumentNullException.ThrowIfNull(fs);
 
         fs.CreateDirectory(workRoot);
-        DirectoryHardening.RestrictToCurrentUser(workRoot);
+        WindowsSecretDirectory.RestrictToCurrentUser(workRoot);
 
         var sandboxDir = Path.Combine(workRoot, $"usage-{profileId:N}-{Guid.NewGuid():N}");
         try
         {
             fs.CreateDirectory(sandboxDir);
-            DirectoryHardening.RestrictToCurrentUser(sandboxDir);
+            WindowsSecretDirectory.RestrictToCurrentUser(sandboxDir);
 
             var configPath = Path.Combine(sandboxDir, "config.toml");
 

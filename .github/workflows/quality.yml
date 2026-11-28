@@ -17,12 +17,20 @@ concurrency:
 jobs:
   verify:
     name: Repository Quality Gates (windows-2025)
+    if: github.repository == 'MalenkiySolovey/codex-control-center' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: windows-2025
     timeout-minutes: 30
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch pinned VaultKit
+        uses: ./.github/actions/checkout-vault-kit
+        with:
+          ssh-key: ${{ secrets.CCC_VAULT_KIT_DEPLOY_KEY }}
 
       - name: Setup .NET SDK from global.json
         uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0

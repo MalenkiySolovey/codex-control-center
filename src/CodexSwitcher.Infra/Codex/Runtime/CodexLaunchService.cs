@@ -1,3 +1,4 @@
+using Credential.VaultKit;
 using System.Diagnostics;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -17,7 +18,6 @@ using CodexSwitcher.Core.Routing.Contracts;
 using CodexSwitcher.Core.Security.Secrets;
 using CodexSwitcher.Core.Settings.Models;
 using CodexSwitcher.Infra.Common.Paths;
-using CodexSwitcher.Infra.Security.Hardening;
 
 namespace CodexSwitcher.Infra.Codex.Runtime;
 
@@ -42,6 +42,7 @@ public sealed class CodexLaunchService : ICodexLaunchService
     private readonly IVaultService _vault;
     private readonly IProfileOperationCoordinator _coordinator;
     private readonly IApiKeySecretStore _apiKeyStore;
+    private readonly IKeyBrokerInstaller _keyBrokerInstaller;
     private readonly ICodexRuntimeResolver _runtimeResolver;
     private readonly ICodexRuntimeModelCatalogVerifier _runtimeModelCatalogVerifier;
     private readonly ICodexModelCatalogService _catalogService;
@@ -101,6 +102,7 @@ public sealed class CodexLaunchService : ICodexLaunchService
         IVaultService vault,
         IProfileOperationCoordinator coordinator,
         IApiKeySecretStore apiKeyStore,
+        IKeyBrokerInstaller keyBrokerInstaller,
         ICodexRuntimeResolver runtimeResolver,
         ICodexRuntimeModelCatalogVerifier runtimeModelCatalogVerifier,
         ICodexModelCatalogService catalogService,
@@ -115,6 +117,7 @@ public sealed class CodexLaunchService : ICodexLaunchService
         _vault = vault ?? throw new ArgumentNullException(nameof(vault));
         _coordinator = coordinator ?? throw new ArgumentNullException(nameof(coordinator));
         _apiKeyStore = apiKeyStore ?? throw new ArgumentNullException(nameof(apiKeyStore));
+        _keyBrokerInstaller = keyBrokerInstaller ?? throw new ArgumentNullException(nameof(keyBrokerInstaller));
         _runtimeResolver = runtimeResolver ?? throw new ArgumentNullException(nameof(runtimeResolver));
         _runtimeModelCatalogVerifier = runtimeModelCatalogVerifier ?? throw new ArgumentNullException(nameof(runtimeModelCatalogVerifier));
         _catalogService = catalogService ?? throw new ArgumentNullException(nameof(catalogService));
@@ -238,7 +241,7 @@ public sealed class CodexLaunchService : ICodexLaunchService
         _fs.CreateDirectory(home);
         try
         {
-            DirectoryHardening.RestrictToCurrentUser(home);
+            WindowsSecretDirectory.RestrictToCurrentUser(home);
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or IdentityNotMappedException or IOException)
         {
@@ -256,7 +259,7 @@ public sealed class CodexLaunchService : ICodexLaunchService
         Process? startedProcess = null;
         SessionState? createdState = null;
         byte[]? authJson = null;
-        string? apiKey = null;
+        CodexCredentialCommand? credentialCommand = null;
         string? sharedSqliteHome = null;
         string? initialFingerprint = null;
         string credentialName;
@@ -330,18 +333,14 @@ public sealed class CodexLaunchService : ICodexLaunchService
                 toolPolicy = EffectiveToolPolicy.Resolve(provider);
 
                 credentialOwnerId = provider.EndpointId ?? provider.Id;
-                var credentialRevisionBeforeRead = _apiKeyStore.GetApiKeyRevision(credentialOwnerId.Value);
-                apiKey = _apiKeyStore.GetApiKey(credentialOwnerId.Value);
                 credentialRevision = _apiKeyStore.GetApiKeyRevision(credentialOwnerId.Value);
-                if (!string.Equals(credentialRevisionBeforeRead, credentialRevision, StringComparison.Ordinal))
-                {
-                    throw new InvalidOperationException("The API credential changed while the launch profile was being prepared. Try launching it again.");
-                }
-
-                if (string.IsNullOrWhiteSpace(apiKey))
+                if (string.IsNullOrWhiteSpace(credentialRevision))
                 {
                     throw new InvalidOperationException("The selected API provider has no saved API key.");
                 }
+                credentialCommand = new CodexCredentialCommand(
+                    _keyBrokerInstaller.EnsureInstalled(),
+                    ["--key-id", credentialOwnerId.Value.ToString("D"), "--revision", credentialRevision]);
 
                 model = string.IsNullOrWhiteSpace(profile.Model)
                     ? provider.GetEffectiveSelectedModel()
@@ -407,7 +406,7 @@ public sealed class CodexLaunchService : ICodexLaunchService
                 _sharedStorage.Remove(home);
             }
 
-            WriteHomeConfiguration(provider, model, modelOverrides, catalogPath, toolPolicy, home, sharedSqliteHome);
+            WriteHomeConfiguration(provider, model, modelOverrides, catalogPath, toolPolicy, home, sharedSqliteHome, credentialCommand);
             if (provider is not null && model is not null)
             {
                 var expectedModels = provider.ModelInventory?.Models
@@ -472,10 +471,11 @@ public sealed class CodexLaunchService : ICodexLaunchService
             {
                 startedProcess = CodexProcessLauncher.Start(new CodexProcessLaunchOptions(
                     executable, arguments, workingDirectory, home, sharedSqliteHome,
-                    () => apiKey, ApiKeyEnvironmentVariable, desktopInstallation,
-                    CodexDesktopBalanceLaunchPolicy.ShouldEnableLoopbackDebugging(
+                    ApiKeyEnvironmentVariable: ApiKeyEnvironmentVariable,
+                    DesktopInstallation: desktopInstallation,
+                    EnableLoopbackDebugging: CodexDesktopBalanceLaunchPolicy.ShouldEnableLoopbackDebugging(
                         _settings.CodexDesktopApiBalanceIntegrationEnabled, profile),
-                    manifest.DesktopExitSupervisor?.ProcessId));
+                    DesktopSupervisorProcessId: manifest.DesktopExitSupervisor?.ProcessId));
                 RegisterLaunchProcess(startedProcess, profile.RuntimeKind);
             }
             manifest.ProcessId = startedProcess.Id;
@@ -591,10 +591,6 @@ public sealed class CodexLaunchService : ICodexLaunchService
 
             profileLock?.Dispose();
             throw;
-        }
-        finally
-        {
-            apiKey = null;
         }
     }
 
@@ -740,7 +736,7 @@ public sealed class CodexLaunchService : ICodexLaunchService
     {
         try
         {
-            DirectoryHardening.RestrictToCurrentUser(home);
+            WindowsSecretDirectory.RestrictToCurrentUser(home);
             return true;
         }
         catch (Exception ex)
@@ -946,15 +942,18 @@ public sealed class CodexLaunchService : ICodexLaunchService
 
     private void WriteHomeConfiguration(
         ApiProviderProfile? provider, string? model, CodexModelOverrides? modelOverrides, string? catalogPath,
-        EffectiveToolPolicy? toolPolicy, string home, string? sharedSqliteHome)
+        EffectiveToolPolicy? toolPolicy, string home, string? sharedSqliteHome, CodexCredentialCommand? credentialCommand)
     {
         var transport = provider?.TransportOverrides;
         var route = provider is null ? null : new CodexIsolatedProviderRoute(
-            provider.StableCodexProviderId, provider.DisplayName, provider.BaseUrl, provider.WireApi, ApiKeyEnvironmentVariable,
+            provider.StableCodexProviderId, provider.DisplayName, provider.BaseUrl, provider.WireApi, string.Empty,
             toolPolicy?.AllowHostedWebSearch, toolPolicy?.AllowStandaloneWebSearch == true,
             transport?.RequestMaxRetries, transport?.StreamMaxRetries, transport?.StreamIdleTimeoutMs,
             transport?.WebSocketConnectTimeoutMs, transport?.SupportsWebSockets, transport?.SupportsStandaloneWebSearch,
-            transport?.QueryParams, transport?.HttpHeaders, transport?.EnvHttpHeaders);
+            transport?.QueryParams, transport?.HttpHeaders, transport?.EnvHttpHeaders)
+        {
+            CredentialCommand = credentialCommand,
+        };
         var config = CodexIsolatedConfig.Render(new(model, route, modelOverrides, catalogPath, sharedSqliteHome));
         _fs.WriteAllTextAtomic(Path.Combine(home, "config.toml"), config);
     }

@@ -56,6 +56,12 @@ Account switching is executed as an atomic, reversible transaction:
 - **Export Exclusion:** TOTP secrets are strictly excluded from profile export bundles (`.codexswitchboard` / JSON).
 - **Presentation Hygiene:** Generated codes are masked by default (`••••••`), revealable only via explicit user action, and automatically hidden after a 10-second security countdown or upon window deactivation / minimization.
 
+### Managed API credential delivery
+
+Credential.VaultKit reads existing DPAPI files from the established `vault`, `api-keys` and `totp` directories. An API key stored in the older `keys` directory remains readable in place when its canonical file is absent. Saving a key atomically replaces its canonical file. Deleting a key retires the encrypted legacy copy to prevent fallback from restoring an older value.
+
+Managed API launch configurations contain the local `auth.command` executable, an opaque credential ID and a revision. The broker verifies the Windows parent identity and its inherited stdout pipe before returning a token. A session using an older revision needs a new launch when Codex next requests credentials. The CLI and Desktop receive the key through Codex's credential command and can retain it for provider requests. Windows processes running as the vault user remain within the same user trust boundary.
+
 ### 1.9 Windows User Verification Gate
 - **Delegated Authentication:** Optional protection requiring Windows user authentication prior to revealing 2FA codes. Leverages Windows Hello (biometrics/PIN) when available, and native Windows password verification via Local Security Authority (`LsaConnectUntrusted` + `LsaLogonUser`) when Hello is not configured.
 - **Current-User SID Check:** Successful authentication strictly requires the token user SID to match the current process user SID (`WindowsIdentity.GetCurrent().User`), preventing another local user account from authorizing reveals.

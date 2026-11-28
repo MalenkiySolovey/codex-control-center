@@ -43,6 +43,8 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+```
+
 ### codex-monitor
 
 - **Original Author:** [NeMoSova19](https://github.com/NeMoSova19)
@@ -68,9 +70,12 @@ The following open-source NuGet packages are utilized by Codex Switchboard:
 | **Microsoft.Web.WebView2** | Microsoft Software License | Microsoft Corporation | https://developer.microsoft.com/en-us/microsoft-edge/webview2/ |
 | **CommunityToolkit.Mvvm** | MIT | .NET Foundation and Contributors | https://github.com/CommunityToolkit/dotnet |
 | **Tomlyn** | BSD-2-Clause | Alexandre Mutel | https://github.com/xoofx/Tomlyn |
+| **Otp.NET** | MIT | Kyle Spearrin and OtpSharp contributors | https://github.com/kspearrin/Otp.NET |
 | **xunit** | Apache-2.0 | .NET Foundation and Contributors | https://github.com/xunit/xunit |
 | **xunit.runner.visualstudio** | Apache-2.0 | .NET Foundation and Contributors | https://github.com/xunit/visualstudio.xunit |
 | **Microsoft.NET.Test.Sdk** | Microsoft Software License | Microsoft Corporation | https://github.com/microsoft/vstest |
+
+Otp.NET includes work from OtpSharp under the MIT terms reproduced above. Copyright (c) 2017 Kyle Spearrin. Copyright (C) 2012 Devin Martin. [Otp.NET license](https://github.com/kspearrin/Otp.NET/blob/v1.4.1/LICENSE.txt)
 
 ---
 

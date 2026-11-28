@@ -1,3 +1,4 @@
+using Credential.VaultKit;
 using CodexSwitcher.Core.Accounts.Formatting;
 using CodexSwitcher.Core.Common.Dispatcher;
 using CodexSwitcher.Core.Common.Enums;

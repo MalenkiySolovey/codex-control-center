@@ -9,7 +9,6 @@ using CodexSwitcher.Core.Tests.TestSupport;
 using CodexSwitcher.Infra.Common.Storage;
 using CodexSwitcher.Infra.Providers.Secrets;
 using CodexSwitcher.Infra.Providers.Storage;
-using CodexSwitcher.Infra.Security.Dpapi;
 using Xunit;
 
 namespace CodexSwitcher.Core.Tests;

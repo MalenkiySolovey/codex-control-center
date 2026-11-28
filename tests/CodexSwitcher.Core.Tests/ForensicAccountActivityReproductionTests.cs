@@ -13,7 +13,6 @@ using CodexSwitcher.Infra.Codex.Threads;
 using CodexSwitcher.Infra.Codex.Usage;
 using CodexSwitcher.Infra.Common.Paths;
 using CodexSwitcher.Infra.Common.Storage;
-using CodexSwitcher.Infra.Security.Dpapi;
 using Xunit;
 using Xunit.Abstractions;
 

@@ -1,6 +1,6 @@
+using Credential.VaultKit;
 using CodexSwitcher.Infra.Common.Paths;
 using CodexSwitcher.Infra.Common.Storage;
-using CodexSwitcher.Infra.Security.Hardening;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using CodexSwitcher.Core.Common.Lifecycle;
@@ -19,7 +19,7 @@ public static class SwitchboardHostBuilder
     {
         var appPaths = paths ?? new AppPaths();
         appPaths.EnsureDirectories();
-        DirectoryHardening.TryRestrictToCurrentUser(appPaths.Root);
+        WindowsSecretDirectory.TryRestrictToCurrentUser(appPaths.Root);
         StartupTracer.Instance.RecordMilestone("T4a:AppDirectoriesReady");
 
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings

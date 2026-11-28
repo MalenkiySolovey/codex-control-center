@@ -164,7 +164,7 @@ Codex Control Center follows a clean layered architecture with clear separation 
 - **`CodexSwitcher.Core`:** Pure business logic and orchestration services, fully testable without UI or Windows SDK dependencies.
 - **`CodexSwitcher.Infra`** connects product profiles, storage, and process tracking to the runtime APIs.
 
-Codex.RuntimeKit owns Codex discovery, configuration, process lifecycle, app-server stdio, and Desktop usage rendering. ChatGpt.Accounts interprets account identity and subscription data. Llm.ProviderKit supplies provider observations. Control Center selects profiles and formats data for its UI. The exact source commits and package versions are pinned in `eng/packages/external-kits.json`. [Codex RuntimeKit](https://github.com/MalenkiySolovey/codex-runtime-kit)
+Codex.RuntimeKit owns Codex discovery, configuration, process lifecycle, app-server stdio, and Desktop usage rendering. Credential.VaultKit owns local encrypted storage, TOTP, and the Windows credential broker. ChatGpt.Accounts interprets account identity and subscription data. Llm.ProviderKit supplies provider observations. Control Center selects profiles, binds their credential revisions to launches, and formats data for its UI. Exact source commits and package versions are pinned in `eng/packages/external-kits.json`. [Codex RuntimeKit](https://github.com/MalenkiySolovey/codex-runtime-kit)
 
 ---
 
@@ -243,7 +243,8 @@ An optional read-only VS Code companion preview is in [`integrations/vscode`](in
 ## Building from Source
 
 ### Prerequisites
-- [.NET 10 SDK (x64)](https://dotnet.microsoft.com/download/dotnet/10.0) pinned via `global.json` (`10.0.102` with `latestPatch`).
+- .NET SDK as pinned in `global.json`. [.NET downloads](https://dotnet.microsoft.com/download/dotnet/10.0)
+- Git read access to the private Credential VaultKit repository for the pinned package bootstrap. The repository's trusted CI uses a VaultKit-only read-only deploy key.
 
 ### 1. Developer Verification (Single Command)
 Run all repository quality gates (locked restore, format check, dependency vulnerability audit, release build with warnings as errors, and full 984-test suite):
@@ -257,8 +258,10 @@ powershell -ExecutionPolicy Bypass -File eng/quality/verify.ps1
 git clone https://github.com/MalenkiySolovey/codex-control-center.git
 cd codex-control-center
 
-# Restore NuGet dependencies with locked mode
-dotnet restore CodexSwitcher.slnx --locked-mode
+# Prepare the pinned catalog and package feed, then restore with locked mode
+pwsh -NoProfile -File eng/catalog/sync-provider-catalog.ps1
+powershell -ExecutionPolicy Bypass -File eng/packages/bootstrap-external-kits.ps1
+dotnet restore CodexSwitcher.slnx --configfile artifacts/external-kits/NuGet.Config --locked-mode -p:Configuration=Release
 
 # Build solution in Release configuration
 dotnet build CodexSwitcher.slnx -c Release --no-restore

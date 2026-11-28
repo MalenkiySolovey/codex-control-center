@@ -1,0 +1,31 @@
+name: Fetch the pinned private VaultKit
+description: Prepare the exact VaultKit source for the existing external-kit bootstrap
+inputs:
+  ssh-key:
+    description: Read-only deploy key scoped to credential-vault-kit
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Read VaultKit pin
+      id: pin
+      shell: pwsh
+      run: |
+        $manifest = Get-Content -LiteralPath eng/packages/external-kits.json -Raw | ConvertFrom-Json
+        $pins = @($manifest.kits | Where-Object { $_.name -ceq 'credential-vault-kit' })
+        if ($pins.Count -ne 1 -or $pins[0].commit -cnotmatch '^[0-9a-f]{40}$' -or
+            $pins[0].repository -cne 'https://github.com/MalenkiySolovey/credential-vault-kit.git') {
+          throw 'The private VaultKit source pin is invalid.'
+        }
+        "commit=$($pins[0].commit)" >> $env:GITHUB_OUTPUT
+
+    - name: Check out private VaultKit
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: MalenkiySolovey/credential-vault-kit
+        ref: ${{ steps.pin.outputs.commit }}
+        path: artifacts/external-kits/sources/credential-vault-kit-${{ steps.pin.outputs.commit }}
+        ssh-key: ${{ inputs.ssh-key }}
+        ssh-strict: true
+        persist-credentials: false
+        clean: false

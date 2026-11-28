@@ -1,3 +1,4 @@
+using Credential.VaultKit;
 using CodexSwitcher.Core.Accounts.Contracts;
 using CodexSwitcher.Core.Accounts.Formatting;
 using CodexSwitcher.Core.Accounts.Models;
@@ -43,8 +44,6 @@ using CodexSwitcher.Infra.Providers.Inspection;
 using CodexSwitcher.Infra.Providers.Secrets;
 using CodexSwitcher.Infra.Providers.Storage;
 using CodexSwitcher.Infra.Scheduling;
-using CodexSwitcher.Infra.Security.Dpapi;
-using CodexSwitcher.Infra.Security.Hardening;
 using CodexSwitcher.Infra.Security.Totp;
 using CodexSwitcher.Infra.Settings;
 using CodexSwitcher.Core.Providers.Contracts;
@@ -149,7 +148,7 @@ public sealed class KeyBrokerInstaller : IKeyBrokerInstaller
         _paths.EnsureDirectories();
         if (OperatingSystem.IsWindows())
         {
-            DirectoryHardening.TryRestrictToCurrentUser(_paths.BrokerDir);
+            WindowsSecretDirectory.RestrictToCurrentUser(_paths.BrokerDir);
         }
 
         if (_fs.FileExists(BrokerExecutablePath))

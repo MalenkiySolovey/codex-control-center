@@ -47,14 +47,14 @@ public interface IApiKeySecretStore
 
     /// <summary>
     /// Decrypts the stored API key on demand.
-    /// Returns null if not found. Zeroes plaintext buffers immediately after caller use.
+    /// Returns null when no usable credential is available. The caller receives a managed string.
     /// </summary>
     string? GetApiKey(Guid profileId);
 
     /// <summary>Returns a non-secret revision identifier for the encrypted key currently owned by the profile.</summary>
     string? GetApiKeyRevision(Guid profileId);
 
-    /// <summary>Permanently deletes the encrypted API key file for the given profile.</summary>
+    /// <summary>Removes the active key for the given profile and retains any retired legacy ciphertext.</summary>
     bool DeleteApiKey(Guid profileId);
 
     /// <summary>
