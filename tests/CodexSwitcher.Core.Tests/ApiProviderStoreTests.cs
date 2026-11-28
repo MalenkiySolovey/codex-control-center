@@ -132,7 +132,7 @@ public sealed class ApiProviderStoreTests
     }
 
     [Fact]
-    public void ApiKeySecretStore_MigratesLegacyKey_WhenCanonicalMissing()
+    public void ApiKeySecretStore_ReadsLegacyKeyInPlace_UntilAnExplicitSave()
     {
         using var temp = new TempDir();
         var apiKeysDir = Path.Combine(temp.Root, "api-keys");
@@ -142,20 +142,20 @@ public sealed class ApiProviderStoreTests
         var profileId = Guid.NewGuid();
         var legacyFile = Path.Combine(legacyKeysDir, $"{profileId:N}.bin");
 
-        // Save into legacy directory first using a temporary secretStore pointing directly to legacy
         var tempStore = new ApiKeySecretStore(_protector, _fs, legacyKeysDir);
         tempStore.SaveApiKey(profileId, "sk-synthetic-legacy-key-1234");
-        Assert.True(File.Exists(legacyFile));
+        var originalCiphertext = File.ReadAllBytes(legacyFile);
 
-        // Now initialize store pointing to canonical apiKeysDir, with legacyKeysDir specified
         var canonicalStore = new ApiKeySecretStore(_protector, _fs, apiKeysDir, legacyKeysDir: legacyKeysDir);
         Assert.True(canonicalStore.HasApiKey(profileId));
-
-        // Verify key was moved to canonical and is readable
-        var canonicalFile = Path.Combine(apiKeysDir, $"{profileId:N}.bin");
-        Assert.True(File.Exists(canonicalFile));
-        Assert.False(File.Exists(legacyFile)); // moved atomically
         Assert.Equal("sk-synthetic-legacy-key-1234", canonicalStore.GetApiKey(profileId));
+        Assert.False(File.Exists(canonicalStore.KeyPath(profileId)));
+        Assert.Equal(originalCiphertext, File.ReadAllBytes(legacyFile));
+
+        canonicalStore.SaveApiKey(profileId, "sk-synthetic-replacement-1234");
+        Assert.True(File.Exists(canonicalStore.KeyPath(profileId)));
+        Assert.Equal("sk-synthetic-replacement-1234", canonicalStore.GetApiKey(profileId));
+        Assert.Equal(originalCiphertext, File.ReadAllBytes(legacyFile));
     }
 
     [Fact]
@@ -177,10 +177,8 @@ public sealed class ApiProviderStoreTests
         var canonicalStore = new ApiKeySecretStore(_protector, _fs, apiKeysDir, legacyKeysDir: legacyKeysDir);
         canonicalStore.SaveApiKey(profileId, "sk-synthetic-canonical-val");
 
-        // Trigger migration check on canonical store
         Assert.True(canonicalStore.HasApiKey(profileId));
         Assert.Equal("sk-synthetic-canonical-val", canonicalStore.GetApiKey(profileId));
-        // Legacy file must still be present and not overwritten or deleted
         Assert.True(File.Exists(legacyFile));
     }
 }
