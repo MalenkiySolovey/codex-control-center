@@ -189,6 +189,10 @@ public sealed class Strings
         "The managed workspace requires a supported Codex Desktop version.");
     public string LaunchProfileShareChatsLabel => S("Compartilhar conversas com o Codex principal", "Share chats with main Codex");
     public string LaunchProfileManagedWorkspace => R("Управляемая рабочая область Codex", "Managed Codex workspace");
+    public string LaunchProfileMultipleProviders => R("Несколько подключений в одном окне", "Multiple connections in one window");
+    public string LaunchProfileUseForNewChats => R("Выбрать для новых чатов", "Use for new chats");
+    public string LaunchProfileDefaultChanged => R("Подключение для новых чатов изменено", "Connection for new chats updated");
+    public string LaunchProfileDefaultChangeFailed => R("Не удалось выбрать подключение для новых чатов", "Could not set the connection for new chats");
     public string LaunchProfileManagedWorkspaceDescription => R(
         "Использует общее хранилище управляемых чатов. Проверенные изменения профиля применяются между ходами.",
         "Uses the shared managed chat store and applies validated profile changes between turns.");

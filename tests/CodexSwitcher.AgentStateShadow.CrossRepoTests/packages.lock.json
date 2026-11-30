@@ -117,7 +117,7 @@
         "type": "Project",
         "dependencies": {
           "ChatGpt.Accounts": "[0.1.0-preview.3, )",
-          "Codex.RuntimeKit": "[0.1.0-preview.15, )",
+          "Codex.RuntimeKit": "[0.1.0-preview.16, )",
           "Credential.VaultKit": "[0.1.0-preview.1, )",
           "Llm.ProviderKit": "[0.1.0-preview.8, )"
         }
@@ -125,7 +125,7 @@
       "codexswitcher.infra": {
         "type": "Project",
         "dependencies": {
-          "Codex.RuntimeKit": "[0.1.0-preview.15, )",
+          "Codex.RuntimeKit": "[0.1.0-preview.16, )",
           "CodexSwitcher.Core": "[1.0.0, )",
           "Credential.VaultKit": "[0.1.0-preview.1, )",
           "Llm.ProviderKit": "[0.1.0-preview.8, )"
@@ -139,9 +139,9 @@
       },
       "Codex.RuntimeKit": {
         "type": "CentralTransitive",
-        "requested": "[0.1.0-preview.15, )",
-        "resolved": "0.1.0-preview.15",
-        "contentHash": "A73sDGttIh7flB8lvHbUb+5ci3cCWndr2n5KNYH2eXlhPrb/nnmCPwnjAh7O7TG99SWoimtz7LEk5aesqRQr7A==",
+        "requested": "[0.1.0-preview.16, )",
+        "resolved": "0.1.0-preview.16",
+        "contentHash": "1PDMWGrw7Rly4UxhCztv6GBA9ow5BMCNnSdOx5T2LkP66LtVOus6xuM3vrvCVoNd5YD1ouGhRcFJczBGY/ijbg==",
         "dependencies": {
           "Esprima": "3.0.6",
           "Tomlyn": "2.10.1"

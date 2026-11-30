@@ -69,6 +69,9 @@ public sealed partial class LaunchProfilesViewModel : ObservableObject, IDisposa
     public partial bool UseManagedWorkspace { get; set; }
 
     [ObservableProperty]
+    public partial bool UseMultipleProviders { get; set; }
+
+    [ObservableProperty]
     public partial string WorkingDirectory { get; set; } = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
     [ObservableProperty]
@@ -80,6 +83,7 @@ public sealed partial class LaunchProfilesViewModel : ObservableObject, IDisposa
     public bool HasProfiles => Profiles.Count > 0;
     public bool ShowNoSearchResults => HasProfiles && FilteredProfiles.Count == 0;
     public bool HasRunningSessions => RunningSessions.Count > 0;
+    public bool HasRunningMultiplexer => RunningSessions.Any(session => session.UseMultipleProviders);
     public string EditorTitle => _editingId.HasValue ? "Edit Launch Profile" : "New Launch Profile";
 
     partial void OnSearchTextChanged(string value) => ApplyFilter();
@@ -196,6 +200,7 @@ public sealed partial class LaunchProfilesViewModel : ObservableObject, IDisposa
 
         OnPropertyChanged(nameof(HasProfiles));
         OnPropertyChanged(nameof(HasRunningSessions));
+        OnPropertyChanged(nameof(HasRunningMultiplexer));
         ApplyFilter();
         RefreshTargetChoices(providerProfiles, providerIndexUnavailable);
     }
@@ -262,6 +267,7 @@ public sealed partial class LaunchProfilesViewModel : ObservableObject, IDisposa
         Model = string.Empty;
         ShareChatsWithMainCodex = false;
         UseManagedWorkspace = false;
+        UseMultipleProviders = false;
         WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         Arguments = string.Empty;
         OnPropertyChanged(nameof(EditorTitle));
@@ -295,6 +301,7 @@ public sealed partial class LaunchProfilesViewModel : ObservableObject, IDisposa
         Model = profile.Model ?? string.Empty;
         ShareChatsWithMainCodex = profile.ShareChatsWithMainCodex;
         UseManagedWorkspace = profile.UseManagedWorkspace;
+        UseMultipleProviders = profile.UseMultipleProviders;
         WorkingDirectory = profile.WorkingDirectory;
         Arguments = profile.Arguments;
         OnPropertyChanged(nameof(EditorTitle));
@@ -360,6 +367,7 @@ public sealed partial class LaunchProfilesViewModel : ObservableObject, IDisposa
         saved.Model = exactModel;
         saved.ShareChatsWithMainCodex = ShareChatsWithMainCodex;
         saved.UseManagedWorkspace = ShowManagedWorkspace && UseManagedWorkspace;
+        saved.UseMultipleProviders = saved.UseManagedWorkspace && UseMultipleProviders;
         saved.WorkingDirectory = WorkingDirectory?.Trim() ?? string.Empty;
         saved.Arguments = Arguments ?? string.Empty;
         if (existingIndex >= 0)
@@ -432,6 +440,23 @@ public sealed partial class LaunchProfilesViewModel : ObservableObject, IDisposa
         finally
         {
             Refresh();
+        }
+    }
+
+    [RelayCommand]
+    private void UseSelectedForNewChats()
+    {
+        var session = RunningSessions.FirstOrDefault(item => item.UseMultipleProviders);
+        if (session is null || SelectedCredentialProfileId is not { } profileId ||
+            _launchService is not ICodexManagedDefaultSelection selection) return;
+        try
+        {
+            selection.SetManagedDefaultProfile(session.Id, profileId);
+            _notifications.ShowInformation(Loc.LaunchProfileDefaultChanged, string.Empty);
+        }
+        catch (InvalidOperationException exception)
+        {
+            _notifications.ShowError(Loc.LaunchProfileDefaultChangeFailed, exception.Message);
         }
     }
 

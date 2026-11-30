@@ -1302,6 +1302,10 @@
                                   IsChecked="{x:Bind ViewModel.LaunchProfiles.UseManagedWorkspace, Mode=TwoWay}"
                                   ToolTipService.ToolTip="{x:Bind Loc.LaunchProfileManagedWorkspaceDescription}"
                                   Visibility="{x:Bind ViewModel.LaunchProfiles.ShowManagedWorkspace, Mode=OneWay, Converter={StaticResource BoolToVis}}" />
+                        <CheckBox Content="{x:Bind Loc.LaunchProfileMultipleProviders}"
+                                  IsChecked="{x:Bind ViewModel.LaunchProfiles.UseMultipleProviders, Mode=TwoWay}"
+                                  IsEnabled="{x:Bind ViewModel.LaunchProfiles.UseManagedWorkspace, Mode=OneWay}"
+                                  Visibility="{x:Bind ViewModel.LaunchProfiles.ShowManagedWorkspace, Mode=OneWay, Converter={StaticResource BoolToVis}}" />
                         <TextBlock Text="{x:Bind Loc.LaunchProfileDesktopWarning}"
                                    TextWrapping="Wrap" FontSize="11" Opacity="0.7"
                                    Visibility="{x:Bind ViewModel.LaunchProfiles.ShowDesktopRuntimeWarning, Mode=OneWay, Converter={StaticResource BoolToVis}}" />
@@ -1323,6 +1327,9 @@
                                 </DataTemplate>
                             </ComboBox.ItemTemplate>
                         </ComboBox>
+                        <Button Content="{x:Bind Loc.LaunchProfileUseForNewChats}"
+                                Command="{x:Bind ViewModel.LaunchProfiles.UseSelectedForNewChatsCommand}"
+                                Visibility="{x:Bind ViewModel.LaunchProfiles.HasRunningMultiplexer, Mode=OneWay, Converter={StaticResource BoolToVis}}" />
                         <StackPanel Spacing="6" Visibility="{x:Bind ViewModel.LaunchProfiles.ShowApiModel, Mode=OneWay, Converter={StaticResource BoolToVis}}">
                             <TextBlock Text="Exact API model slug" />
                             <TextBox Text="{x:Bind ViewModel.LaunchProfiles.Model, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"

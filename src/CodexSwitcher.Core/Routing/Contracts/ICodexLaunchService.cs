@@ -21,3 +21,8 @@ public interface ICodexLaunchService
 
     Task StopAllAsync(CancellationToken cancellationToken = default);
 }
+
+public interface ICodexManagedDefaultSelection
+{
+    void SetManagedDefaultProfile(Guid sessionId, Guid profileId);
+}
