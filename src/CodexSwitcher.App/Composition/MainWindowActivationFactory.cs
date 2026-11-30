@@ -28,6 +28,8 @@ internal static class MainWindowActivationFactory
         var dialogs = Resolve<ICommonDialogService>(services);
         var settings = Resolve<AppSettings>(services);
         var paths = Resolve<AppPaths>(services);
+        var catalogs = Resolve<ICodexModelCatalogService>(services);
+        var managedLaunches = Resolve<ICodexLaunchService>(services);
         var settingsVmFactory = Resolve<Func<SettingsViewModel>>(services);
 
         StartupTracer.Instance.RecordDiagnosticEvent("MainWindowConstructorInvocationStarted", typeof(MainWindow).FullName);
@@ -45,6 +47,8 @@ internal static class MainWindowActivationFactory
                 dialogs,
                 settings,
                 paths,
+                catalogs,
+                managedLaunches,
                 settingsVmFactory);
             StartupTracer.Instance.RecordDiagnosticEvent("MainWindowConstructorInvocationCompleted", typeof(MainWindow).FullName);
             return window;

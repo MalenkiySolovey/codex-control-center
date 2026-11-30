@@ -111,6 +111,9 @@ public sealed class ApiProviderModelItem
     public string? ContextEvidence { get; set; }
     public ModelCapabilities? Capabilities { get; set; }
     public CodexModelOverrides? UserOverrides { get; set; }
+    public Llm.ProviderKit.Models.ModelReasoningCapabilities? ObservedReasoning { get; set; }
+    public Llm.ProviderKit.Models.ModelReasoningCapabilities? UserReasoning { get; set; }
+    public CodexUltraReasoning? NativeUltraReasoning { get; set; }
 }
 
 /// <summary>
@@ -124,13 +127,48 @@ public sealed class ApiProviderModelInventory
     public string? SelectedModel { get; set; }
     public ModelDiscoveryStatus DiscoveryStatus { get; set; } = ModelDiscoveryStatus.Unknown;
     public DateTimeOffset? LastDiscoveryAt { get; set; }
+    public string? ObservationScope { get; set; }
 
     /// <summary>
     /// Gets all models currently enabled for active routing catalog generation.
     /// </summary>
     public IEnumerable<ApiProviderModelItem> GetEnabledModels()
     {
-        return Models.FindAll(m => m.Enabled);
+        return Models.FindAll(model => model.Enabled && (model.Availability != ModelAvailability.NotReported ||
+            model.DiscoverySource is ModelDiscoverySource.Manual or ModelDiscoverySource.Mixed));
+    }
+
+    public ModelInventoryMergeResult ApplyModelObservation(ApiProviderSnapshot snapshot)
+    {
+        if (snapshot.ModelObservationScope is { } scope && !string.Equals(scope, ObservationScope, StringComparison.Ordinal))
+        {
+            foreach (var model in Models)
+            {
+                model.ObservedReasoning = null;
+                if (model.ContextEvidence is not null)
+                {
+                    model.ContextWindow = null;
+                    model.ContextEvidence = null;
+                }
+            }
+
+            ObservationScope = scope;
+        }
+
+        var result = MergeDiscoveredModels(snapshot.Models, snapshot.LastCheckedAt, snapshot.ModelListComplete ||
+            snapshot.ModelObservationScope is null && snapshot.Models.Count != 0);
+        foreach (var model in Models)
+        {
+            if (!snapshot.ModelMetadata.TryGetValue(model.Slug, out var observed)) continue;
+            model.ObservedReasoning = observed.Reasoning ?? model.ObservedReasoning;
+            if (observed.ContextWindow is { } window)
+            {
+                model.ContextWindow = window;
+                model.ContextEvidence = observed.ContextEvidence;
+            }
+        }
+
+        return result;
     }
 
     /// <summary>
@@ -139,7 +177,8 @@ public sealed class ApiProviderModelInventory
     /// </summary>
     public ModelInventoryMergeResult MergeDiscoveredModels(
         IEnumerable<string>? discoveredSlugs,
-        DateTimeOffset? observedAt = null)
+        DateTimeOffset? observedAt = null,
+        bool markMissing = true)
     {
         var external = new Llm.ProviderKit.Models.ProviderModelInventory
         {
@@ -157,7 +196,7 @@ public sealed class ApiProviderModelInventory
             }).ToList(),
         };
 
-        var result = external.MergeDiscoveredModels(discoveredSlugs, observedAt);
+        var result = external.MergeDiscoveredModels(discoveredSlugs, observedAt, markMissing);
         foreach (var externalModel in external.Models)
         {
             var existing = Models.FirstOrDefault(model => string.Equals(model.Slug, externalModel.Id, StringComparison.Ordinal));
@@ -300,8 +339,7 @@ public sealed class ApiProviderModelInventory
     public string ComputeInventoryHash()
     {
         var sorted = Models
-            .Where(m => m.Enabled)
-            .OrderBy(m => m.Slug, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(m => m.Slug, StringComparer.Ordinal)
             .ToList();
 
         if (sorted.Count == 0 && !string.IsNullOrWhiteSpace(SelectedModel))
@@ -314,12 +352,20 @@ public sealed class ApiProviderModelInventory
         foreach (var m in sorted)
         {
             sb.Append(m.Slug).Append('|')
+              .Append(m.Enabled).Append('|')
+              .Append(m.Availability).Append('|')
               .Append(m.DisplayName ?? string.Empty).Append('|')
               .Append(m.ContextWindow?.ToString(CultureInfo.InvariantCulture) ?? string.Empty).Append('|')
               .Append(m.UserOverrides?.ContextWindowTokens?.ToString(CultureInfo.InvariantCulture) ?? string.Empty).Append('|')
               .Append(m.UserOverrides?.ReasoningEffort.ToString() ?? string.Empty).Append('|')
               .Append(m.UserOverrides?.Verbosity.ToString() ?? string.Empty).Append('|')
-              .Append(m.Capabilities?.Vision.State.ToString() ?? string.Empty).Append(';');
+              .Append(m.Capabilities?.Vision.State.ToString() ?? string.Empty).Append('|')
+              .Append(m.ObservedReasoning?.DefaultEffort).Append('|')
+              .AppendJoin(',', m.ObservedReasoning?.SupportedEfforts ?? []).Append('|')
+              .Append(m.UserReasoning?.DefaultEffort).Append('|')
+              .AppendJoin(',', m.UserReasoning?.SupportedEfforts ?? []).Append('|')
+              .Append(m.NativeUltraReasoning?.MultiAgentVersion).Append('|')
+              .Append(m.NativeUltraReasoning?.WireEffort).Append(';');
         }
 
         var raw = sb.ToString();

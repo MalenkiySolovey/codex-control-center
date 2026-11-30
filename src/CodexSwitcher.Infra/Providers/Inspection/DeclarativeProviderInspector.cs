@@ -103,6 +103,8 @@ public sealed class DeclarativeProviderInspector : IDeclarativeProviderInspector
         {
             ConnectionStatus = result.Succeeded ? HealthStatus.Valid : HealthStatus.Unknown,
             Models = result.ModelIds,
+            ModelMetadata = result.ModelMetadata,
+            ModelListComplete = result.ModelListComplete,
             // A remaining allowance is not an account cash balance.
             Balance = result.Billing.Balance,
             Currency = result.Billing.Currency,

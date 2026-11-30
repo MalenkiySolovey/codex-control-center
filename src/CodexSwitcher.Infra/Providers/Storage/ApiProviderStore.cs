@@ -150,6 +150,34 @@ public sealed class ApiProviderStore : IApiProviderStore
         }
     }
 
+    public bool TryUpdateModelInventory(ApiProviderProfile expected, ApiProviderProfile updated)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        ArgumentNullException.ThrowIfNull(updated);
+        lock (_sync)
+        {
+            var profiles = LoadInternal();
+            var current = profiles.FirstOrDefault(profile => profile.Id == expected.Id);
+            if (current is null || current.Id != updated.Id || current.Status != expected.Status ||
+                current.GetModelObservationScope(null) != expected.GetModelObservationScope(null) ||
+                !EqualsInventory(current, expected) ||
+                !string.Equals(current.GetEffectiveSelectedModel(), expected.GetEffectiveSelectedModel(), StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            current.ModelInventory = updated.ModelInventory;
+            current.DiscoveredModels = updated.DiscoveredModels;
+            current.SelectedModel = updated.SelectedModel;
+            SaveInternal(profiles, ApiProviderSaveIntent.NormalUpdate);
+            return true;
+        }
+    }
+
+    private static bool EqualsInventory(ApiProviderProfile left, ApiProviderProfile right) =>
+        JsonSerializer.Serialize(left.ModelInventory) == JsonSerializer.Serialize(right.ModelInventory) &&
+        JsonSerializer.Serialize(left.ModelOverrides) == JsonSerializer.Serialize(right.ModelOverrides);
+
     public void SaveAll(IEnumerable<ApiProviderProfile> profiles, ApiProviderSaveIntent intent = ApiProviderSaveIntent.NormalUpdate)
     {
         ArgumentNullException.ThrowIfNull(profiles);

@@ -10,11 +10,12 @@
       },
       "Codex.RuntimeKit": {
         "type": "Direct",
-        "requested": "[0.1.0-preview.6, )",
-        "resolved": "0.1.0-preview.6",
-        "contentHash": "xZzf+185/WGcoIvqYQr7OguoeHD7DdyFODj381A6YRZ0JIovskSJzT0iBL8WqN7GKmNkoQn9gIdc1LvbrPbe/Q==",
+        "requested": "[0.1.0-preview.15, )",
+        "resolved": "0.1.0-preview.15",
+        "contentHash": "A73sDGttIh7flB8lvHbUb+5ci3cCWndr2n5KNYH2eXlhPrb/nnmCPwnjAh7O7TG99SWoimtz7LEk5aesqRQr7A==",
         "dependencies": {
-          "Esprima": "3.0.6"
+          "Esprima": "3.0.6",
+          "Tomlyn": "2.10.1"
         }
       },
       "Credential.VaultKit": {
@@ -29,9 +30,9 @@
       },
       "Llm.ProviderKit": {
         "type": "Direct",
-        "requested": "[0.1.0-preview.7, )",
-        "resolved": "0.1.0-preview.7",
-        "contentHash": "Mk4TzoswUGDd5S0sqwyllGVD1Rz/w6N+gi8zWOMB05P+9vkGmuhwiwVR6Jj8xpmq8sHcCa0cAFTojiwhu8+NLw=="
+        "requested": "[0.1.0-preview.8, )",
+        "resolved": "0.1.0-preview.8",
+        "contentHash": "dlmFpU54p+jA5r8OKTy6Y2c1Bpr2/9ZVreWYnxShSAdJA78VCgUZ8nLavK0yX9bHeekqabtFvmz3n8k8Dp1xYg=="
       },
       "Esprima": {
         "type": "Transitive",
@@ -47,6 +48,11 @@
         "type": "Transitive",
         "resolved": "9.0.0",
         "contentHash": "CJW+x/F6fmRQ7N6K8paasTw9PDZp4t7G76UjGNlSDgoHPF0h08vTzLYbLZpOLEJSg35d5wy2jCXGo84EN05DpQ=="
+      },
+      "Tomlyn": {
+        "type": "Transitive",
+        "resolved": "2.10.1",
+        "contentHash": "ykjOY3IpYmC4SpPcAZRTl/w2jTmhPMDydHq8xcV7tTBAQ22nKBsOkPqauIrZlMjHm03cmKfV23UOPscKp+J4Og=="
       }
     }
   }

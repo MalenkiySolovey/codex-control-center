@@ -112,6 +112,8 @@ public sealed partial class MainWindow : Window
         ICommonDialogService dialogs,
         AppSettings settings,
         CodexSwitcher.Infra.Common.Paths.AppPaths paths,
+        ICodexModelCatalogService modelCatalogs,
+        ICodexLaunchService managedLaunches,
         Func<CodexSwitcher.App.Features.Settings.SettingsViewModel> settingsVmFactory)
     {
         StartupTracer.Instance.RecordMilestone("T7b:MainWindowXamlInitializationStarted");
@@ -125,7 +127,7 @@ public sealed partial class MainWindow : Window
         _dialogs = dialogs ?? throw new ArgumentNullException(nameof(dialogs));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
 
-        Root.Initialize(shellViewModel, settingsVmFactory);
+        Root.Initialize(shellViewModel, settingsVmFactory, paths, modelCatalogs, managedLaunches);
         StartupTracer.Instance.RecordMilestone("T8:ShellResolved");
 
         _chromeService.ConfigureTitleBar(this, Root.TitleBarElement);

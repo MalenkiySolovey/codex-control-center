@@ -94,9 +94,8 @@ public sealed class CodexModelCatalogServiceTests
 
         var reasoningLevels = model.GetProperty("supported_reasoning_levels");
         Assert.Equal(JsonValueKind.Array, reasoningLevels.ValueKind);
-        Assert.True(reasoningLevels.GetArrayLength() > 0);
-        Assert.Equal("none", reasoningLevels[0].GetProperty("effort").GetString());
-        Assert.False(string.IsNullOrWhiteSpace(reasoningLevels[0].GetProperty("description").GetString()));
+        Assert.Equal(0, reasoningLevels.GetArrayLength());
+        Assert.False(model.TryGetProperty("default_reasoning_level", out _));
     }
 
     [Fact]
@@ -174,7 +173,8 @@ public sealed class CodexModelCatalogServiceTests
 
         var reasoningLevels = model.GetProperty("supported_reasoning_levels");
         Assert.Equal(JsonValueKind.Array, reasoningLevels.ValueKind);
-        Assert.Equal("none", reasoningLevels[0].GetString());
+        Assert.Equal(0, reasoningLevels.GetArrayLength());
+        Assert.False(model.TryGetProperty("default_reasoning_level", out _));
     }
 
     [Fact]
@@ -255,39 +255,6 @@ public sealed class CodexModelCatalogServiceTests
     }
 
     [Fact]
-    public void IsQualifiedFallbackRuntime_CorrectlyIdentifiesSupportedVersions()
-    {
-        Assert.True(CodexModelCatalogService.IsQualifiedFallbackRuntime(null));
-        Assert.True(CodexModelCatalogService.IsQualifiedFallbackRuntime(string.Empty));
-        Assert.True(CodexModelCatalogService.IsQualifiedFallbackRuntime("unknown"));
-        Assert.True(CodexModelCatalogService.IsQualifiedFallbackRuntime("baseline"));
-        Assert.True(CodexModelCatalogService.IsQualifiedFallbackRuntime("0.150.0"));
-        Assert.True(CodexModelCatalogService.IsQualifiedFallbackRuntime("0.155.0"));
-        Assert.True(CodexModelCatalogService.IsQualifiedFallbackRuntime("0.155.99"));
-        Assert.True(CodexModelCatalogService.IsQualifiedFallbackRuntime("v0.155.0-alpha.1"));
-
-        Assert.False(CodexModelCatalogService.IsQualifiedFallbackRuntime("0.156.0"));
-        Assert.False(CodexModelCatalogService.IsQualifiedFallbackRuntime("0.199.0"));
-        Assert.False(CodexModelCatalogService.IsQualifiedFallbackRuntime("1.0.0"));
-        Assert.False(CodexModelCatalogService.IsQualifiedFallbackRuntime("invalid.version.string"));
-    }
-
-    [Fact]
-    public void GetBundledModels_UnknownFutureRuntime_ThrowsActionableException()
-    {
-        using var temp = new TempDir();
-        var paths = new AppPaths(temp.Root);
-        var service = new CodexModelCatalogService(_fs, paths);
-
-        // Unknown future runtime where extraction cannot succeed
-        var ex = Assert.Throws<InvalidOperationException>(() =>
-            service.GetBundledModels("C:\\nonexistent\\codex.exe", "0.199.0"));
-
-        Assert.Contains("0.199.0", ex.Message);
-        Assert.Contains("not qualified for bundled catalog fallback", ex.Message);
-    }
-
-    [Fact]
     public void EnsureModelCatalog_WhenValidationFails_DeletesCandidateCatalogAndNeverActivates()
     {
         using var temp = new TempDir();
@@ -303,26 +270,6 @@ public sealed class CodexModelCatalogServiceTests
 
         var candidatePath = Path.Combine(paths.CatalogsDir, "catalog-test-model.json");
         Assert.False(File.Exists(candidatePath), "Failed candidate catalog must be deleted from disk and never activated.");
-    }
-
-    [Fact]
-    public void GetBundledModels_ProductionBundledExtraction_SucceedsIfProductionCodexInstalled()
-    {
-        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var codexExe = Path.Combine(localAppData, "OpenAI", "Codex", "bin", "codex.exe");
-        if (!File.Exists(codexExe))
-        {
-            return; // Skip if codex is not installed in local environment
-        }
-
-        using var temp = new TempDir();
-        var paths = new AppPaths(temp.Root);
-        var service = new CodexModelCatalogService(_fs, paths);
-
-        var models = service.GetBundledModels(codexExe, "0.155.0");
-        Assert.NotNull(models);
-        Assert.NotEmpty(models);
-        Assert.Contains(models, m => m.ContainsKey("slug") && !string.IsNullOrWhiteSpace(m["slug"]?.ToString()));
     }
 
     [Fact]

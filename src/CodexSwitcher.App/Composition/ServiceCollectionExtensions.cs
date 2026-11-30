@@ -378,7 +378,8 @@ public static class ServiceCollectionExtensions
             paths,
             runtimeResolver: sp.GetRequiredService<ICodexRuntimeResolver>(),
             metadataResolver: sp.GetRequiredService<CodexSwitcher.Core.Providers.Contracts.ICodexModelMetadataResolver>(),
-            descriptorResolver: sp.GetRequiredService<CodexSwitcher.Core.Providers.Contracts.IEffectiveModelDescriptorResolver>()));
+            descriptorResolver: sp.GetRequiredService<CodexSwitcher.Core.Providers.Contracts.IEffectiveModelDescriptorResolver>(),
+            secrets: sp.GetRequiredService<IApiKeySecretStore>()));
 
         services.AddSingleton<ISwitchTransactionExecutor>(sp => new SwitchTransactionExecutor(
             sp.GetRequiredService<SwitchService>(),
@@ -405,7 +406,10 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<ICodexTargetSwitchService>(),
             paths.Codex,
             sp.GetRequiredService<IClock>(),
-            sp.GetService<IAuditLog>()));
+            sp.GetService<IAuditLog>(),
+            sp.GetRequiredService<IApiKeySecretStore>(),
+            profileId => sp.GetRequiredService<ICodexLaunchService>().GetRunningSessions().Any(session =>
+                session.CredentialProfileId == profileId && session.ConfigurationRevision is not null)));
 
         return services;
     }

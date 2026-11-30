@@ -1,3 +1,4 @@
+using Codex.RuntimeKit.Configuration;
 using CodexSwitcher.Core.Accounts.Contracts;
 using CodexSwitcher.Core.Accounts.Formatting;
 using CodexSwitcher.Core.Accounts.Services;
@@ -82,8 +83,13 @@ public sealed class AppPaths
     public string ApiKeysDir => Path.Combine(Root, "api-keys");
     public string LegacyApiKeysDir => Path.Combine(Root, "keys");
     public string CatalogsDir => Path.Combine(Root, "catalogs");
+    public string ManagedProfilesDir => Path.Combine(Root, "profiles");
+    public string ManagedProfileRevisionsDir => Path.Combine(Root, "runtime-private", "profile-revisions");
+    public string ManagedWorkspaceDir => Path.Combine(Root, "shared-workspace");
     public string RoutingStatePath => Path.Combine(Root, "routing-state.json");
     public string LaunchHomesDir => Path.Combine(Root, "launch-homes");
+
+    public CodexProfileFiles GetCodexProfileFiles(Guid connectionId, bool api) => new(ManagedProfilesDir, connectionId, api);
 
     /// <summary>Caminho do arquivo de credencial TOTP cifrado de um perfil.</summary>
     public string GetTotpPath(Guid profileId) => Path.Combine(TotpDir, $"{profileId:N}.bin");

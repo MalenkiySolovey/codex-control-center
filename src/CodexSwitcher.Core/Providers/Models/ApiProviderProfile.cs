@@ -41,6 +41,19 @@ namespace CodexSwitcher.Core.Providers.Models;
 /// </summary>
 public sealed class ApiProviderProfile
 {
+    public string GetModelObservationScope(string? credentialRevision) =>
+        CodexProfileRevisionStore.Hash(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            Id,
+            CreatedAt,
+            EndpointId,
+            CatalogProviderId,
+            SelectedRouteId,
+            BaseUrl,
+            WireApi,
+            credentialRevision,
+        }));
+
     public const int CurrentSchemaVersion = 1;
 
     /// <summary>Immutable unique identifier for this profile instance.</summary>

@@ -270,6 +270,7 @@ public sealed partial class AccountItemViewModel : ObservableObject
     public string MoveDownLabel => Loc.MoveDown;
     public string RemoveLabel => Loc.Remove;
     public string MoreActionsLabel => Loc.MoreActions;
+    public string ProfileFilesLabel => Loc.ProfileConfigurationFiles;
 
     // Phase 9: Propriedades de apresentação do TOTP 2FA do perfil
     [ObservableProperty]

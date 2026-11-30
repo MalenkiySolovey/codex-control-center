@@ -69,7 +69,9 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
     private static Strings Loc => Strings.Current;
 
     private readonly IApiProviderStore _apiProviderStore;
+    private readonly ICodexLaunchService? _managedLaunches;
     private readonly IApiModelInventoryRefreshService _modelRefreshService;
+    private readonly ICodexModelCatalogService? _modelCatalogs;
     private readonly IProviderInspectionService? _providerInspectionService;
     private readonly IApiKeySecretStore _secretStore;
     private readonly ICodexTargetSwitchService _targetSwitchService;
@@ -132,10 +134,14 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
         IProviderCompatibilityProbeService? probeService = null,
         IProcessManager? processManager = null,
         IUiDispatcher? dispatcher = null,
-        IProviderInspectionService? providerInspectionService = null)
+        IProviderInspectionService? providerInspectionService = null,
+        ICodexModelCatalogService? modelCatalogs = null,
+        ICodexLaunchService? managedLaunches = null)
     {
         _apiProviderStore = apiProviderStore ?? throw new ArgumentNullException(nameof(apiProviderStore));
         _modelRefreshService = modelRefreshService ?? throw new ArgumentNullException(nameof(modelRefreshService));
+        _modelCatalogs = modelCatalogs;
+        _managedLaunches = managedLaunches;
         _secretStore = secretStore ?? throw new ArgumentNullException(nameof(secretStore));
         _targetSwitchService = targetSwitchService ?? throw new ArgumentNullException(nameof(targetSwitchService));
         _threadHandoffService = threadHandoffService ?? throw new ArgumentNullException(nameof(threadHandoffService));
@@ -524,11 +530,26 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
             ? result.ModelInventory.SelectedModel
             : result.SelectedModel);
 
+        if (_modelCatalogs is not null)
+        {
+            try
+            {
+                await Task.Run(() => _modelCatalogs.EnsureProfileModelCatalog(item.Profile));
+            }
+            catch (Exception exception) when (exception is IOException or InvalidDataException or InvalidOperationException)
+            {
+                item.UpdateProfile(previousProfile, item.Descriptor, item.HasSecret, item.IsTargetActive,
+                    credentialRevision: GetCredentialRevision(previousProfile));
+                ShowInfo(Loc.EditProviderDialogTitle, Loc.ModelReasoningConflict, InfoBarSeverity.Error);
+                return;
+            }
+        }
+
         _apiProviderStore.Save(item.Profile);
         item.UpdateProfile(item.Profile, item.Descriptor, item.HasSecret, item.IsTargetActive, GetCredentialRevision(item.Profile));
         ApplySearchFilter();
 
-        if (item.IsTargetActive)
+        if (item.IsTargetActive && !HasManagedSession(item.Id))
         {
             var switchResult = await SwitchToApiProviderInternalAsync(item.Profile);
             if (switchResult?.Outcome is not (TargetSwitchOutcome.Success or TargetSwitchOutcome.SuccessWithReopenWarning or TargetSwitchOutcome.NoOp))
@@ -967,6 +988,9 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
         }
     }
 
+    private bool HasManagedSession(Guid profileId) => _managedLaunches?.GetRunningSessions()
+        .Any(session => session.CredentialProfileId == profileId && session.ConfigurationRevision is not null) == true;
+
     private void ApplyRefreshFailureIfCurrent(
         ApiProviderItemViewModel item,
         long requestGeneration,
@@ -1176,6 +1200,7 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
             SelectedModel = source.SelectedModel,
             DiscoveryStatus = source.DiscoveryStatus,
             LastDiscoveryAt = source.LastDiscoveryAt,
+            ObservationScope = source.ObservationScope,
             Models = source.Models.Select(entry => new ApiProviderModelItem
             {
                 Slug = entry.Slug,
@@ -1187,6 +1212,9 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
                 ContextWindow = entry.ContextWindow,
                 ContextEvidence = entry.ContextEvidence,
                 Capabilities = entry.Capabilities,
+                ObservedReasoning = entry.ObservedReasoning,
+                UserReasoning = entry.UserReasoning,
+                NativeUltraReasoning = entry.NativeUltraReasoning,
                 UserOverrides = entry.UserOverrides is null
                     ? null
                     : new CodexModelOverrides

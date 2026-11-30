@@ -47,6 +47,11 @@ public sealed record ApiProviderSnapshot
     /// <summary>Available models discovered via inspection (if supported).</summary>
     public IReadOnlyList<string> Models { get; init; } = Array.Empty<string>();
 
+    public IReadOnlyDictionary<string, Llm.ProviderKit.Models.ProviderModelMetadata> ModelMetadata { get; init; } =
+        new Dictionary<string, Llm.ProviderKit.Models.ProviderModelMetadata>(StringComparer.Ordinal);
+    public bool ModelListComplete { get; init; }
+    public string? ModelObservationScope { get; init; }
+
     /// <summary>Remaining balance in currency units if known.</summary>
     public decimal? Balance { get; init; }
 

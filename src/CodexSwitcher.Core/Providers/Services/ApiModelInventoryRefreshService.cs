@@ -43,6 +43,8 @@ public sealed class ApiModelInventoryRefreshService : IApiModelInventoryRefreshS
     private readonly CodexPaths _codexPaths;
     private readonly IClock _clock;
     private readonly IAuditLog? _audit;
+    private readonly IApiKeySecretStore? _secrets;
+    private readonly Func<Guid, bool> _hasManagedSession;
     private readonly ConcurrentDictionary<Guid, ProfileRefreshGate> _gates = new();
     private readonly ConcurrentDictionary<Guid, ModelInventoryRefreshResult> _latest = new();
 
@@ -55,7 +57,9 @@ public sealed class ApiModelInventoryRefreshService : IApiModelInventoryRefreshS
         ICodexTargetSwitchService switches,
         CodexPaths codexPaths,
         IClock clock,
-        IAuditLog? audit = null)
+        IAuditLog? audit = null,
+        IApiKeySecretStore? secrets = null,
+        Func<Guid, bool>? hasManagedSession = null)
     {
         _profiles = profiles ?? throw new ArgumentNullException(nameof(profiles));
         _inspection = inspection ?? throw new ArgumentNullException(nameof(inspection));
@@ -66,6 +70,8 @@ public sealed class ApiModelInventoryRefreshService : IApiModelInventoryRefreshS
         _codexPaths = codexPaths ?? throw new ArgumentNullException(nameof(codexPaths));
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
         _audit = audit;
+        _secrets = secrets;
+        _hasManagedSession = hasManagedSession ?? (static _ => false);
     }
 
     public event EventHandler<ModelInventoryRefreshResult>? RefreshStateChanged;
@@ -149,7 +155,8 @@ public sealed class ApiModelInventoryRefreshService : IApiModelInventoryRefreshS
                 return SupersededModelSelection(profileId, generation, modelSlug);
             }
 
-            if (_profiles.GetById(profileId) is null)
+            var original = _profiles.GetById(profileId);
+            if (original is null)
             {
                 return new ApiProviderModelSelectionResult(
                     profileId,
@@ -161,6 +168,17 @@ public sealed class ApiModelInventoryRefreshService : IApiModelInventoryRefreshS
                     Persisted: false,
                     RuntimeVerified: false,
                     RuntimeRestarted: false);
+            }
+
+            if (_hasManagedSession(profileId))
+            {
+                lock (gate.GenerationLock)
+                {
+                    if (generation != Volatile.Read(ref gate.LatestSelectionStarted))
+                        return SupersededModelSelection(profileId, generation, modelSlug);
+
+                    return SelectManagedModel(original, modelSlug, generation);
+                }
             }
 
             var options = switchOptions ?? new SwitchExecutionOptions(
@@ -312,7 +330,7 @@ public sealed class ApiModelInventoryRefreshService : IApiModelInventoryRefreshS
             return Superseded(profileId, generation);
         }
 
-        if (discovery.Models.Count == 0)
+        if (discovery.Models.Count == 0 && !discovery.ModelListComplete)
         {
             var message = string.IsNullOrWhiteSpace(discovery.Error)
                 ? "Provider returned no models from GET /models."
@@ -332,24 +350,25 @@ public sealed class ApiModelInventoryRefreshService : IApiModelInventoryRefreshS
         ReportProgress(profileId, generation, gate, options, "Merging discovered models...");
 
         var original = CloneProfile(profile);
+        profile = CloneProfile(profile);
         var originalRouting = _routing.ReadRoutingState(_codexPaths.ConfigTomlPath);
-        var activeAtStart = string.Equals(
+        var activeAtStart = !_hasManagedSession(profileId) && string.Equals(
             originalRouting.ModelProvider,
             profile.StableCodexProviderId,
             StringComparison.OrdinalIgnoreCase);
 
         profile.NormalizeSelectedModel();
-        profile.ModelInventory ??= new ApiProviderModelInventory();
+        var inventory = profile.ModelInventory ??= new ApiProviderModelInventory();
         // The inventory owns selection; normalization migrates a legacy-only
         // profile before discovery while preserving an existing inventory
         // selection that differs from the compatibility projection.
-        profile.ModelInventory.EnsureSelectedModelMigrated(
+        inventory.EnsureSelectedModelMigrated(
             profile.GetEffectiveSelectedModel(),
             displayName: null,
             contextWindow: profile.ModelOverrides?.ContextWindowTokens,
             overrides: profile.ModelOverrides);
-        var beforeInventory = SnapshotInventory(profile.ModelInventory);
-        var merge = profile.ModelInventory.MergeDiscoveredModels(discovery.Models, observedAt);
+        var beforeInventory = SnapshotInventory(inventory);
+        var merge = inventory.ApplyModelObservation(discovery);
         NormalizeProfileDerivedDisplayNames(profile);
         profile.DiscoveredModels = discovery.Models.Distinct(StringComparer.Ordinal).ToList();
         profile.NormalizeSelectedModel();
@@ -357,6 +376,7 @@ public sealed class ApiModelInventoryRefreshService : IApiModelInventoryRefreshS
         var routeKey = !string.IsNullOrWhiteSpace(profile.SelectedRouteId)
             ? profile.SelectedRouteId
             : profile.BaseUrl;
+        var inventoryPublished = false;
         try
         {
             lock (gate.GenerationLock)
@@ -367,7 +387,14 @@ public sealed class ApiModelInventoryRefreshService : IApiModelInventoryRefreshS
                 }
 
                 ReportProgress(profileId, generation, gate, options, "Persisting model inventory...");
-                _profiles.Save(profile);
+                if (discovery.ModelObservationScope is { } scope && !string.Equals(scope,
+                        profile.GetModelObservationScope(_secrets?.GetApiKeyRevision(profile.EndpointId ?? profile.Id)),
+                        StringComparison.Ordinal) || !_profiles.TryUpdateModelInventory(original, profile))
+                {
+                    return PublishTerminal(profileId, generation, gate, Failed(profileId, generation, observedAt,
+                        "ProfileChanged", "The connection, credential or inventory changed during model discovery."));
+                }
+                inventoryPublished = true;
                 _modelCache.SetModels(profile.Id, routeKey, 1, profile.DiscoveredModels);
             }
 
@@ -381,8 +408,7 @@ public sealed class ApiModelInventoryRefreshService : IApiModelInventoryRefreshS
             {
                 if (!TryValidateSelectedModel(profile, out var selectionError))
                 {
-                    _profiles.Save(original);
-                    _modelCache.SetModels(original.Id, routeKey, 1, original.DiscoveredModels ?? []);
+                    RestoreInventory(original, profile, routeKey);
                     return PublishTerminal(profileId, generation, gate, Failed(profileId, generation, observedAt, "SelectedModelInvalid", selectionError));
                 }
 
@@ -404,16 +430,14 @@ public sealed class ApiModelInventoryRefreshService : IApiModelInventoryRefreshS
                         // The newer request is queued on Serial. Restore the
                         // persisted snapshot before releasing the transaction
                         // gate so it cannot inherit this superseded inventory.
-                        _profiles.Save(original);
-                        _modelCache.SetModels(original.Id, routeKey, 1, original.DiscoveredModels ?? []);
+                        RestoreInventory(original, profile, routeKey);
                         return Superseded(profileId, generation);
                     }
                 }
                 var switchResult = await _switches.SwitchToApiProviderAsync(profileId, switchOptions, cancellationToken).ConfigureAwait(false);
                 if (switchResult.Outcome is not (TargetSwitchOutcome.Success or TargetSwitchOutcome.SuccessWithReopenWarning or TargetSwitchOutcome.NoOp))
                 {
-                    _profiles.Save(original);
-                    _modelCache.SetModels(original.Id, routeKey, 1, original.DiscoveredModels ?? []);
+                    RestoreInventory(original, profile, routeKey);
                     return PublishTerminal(profileId, generation, gate, Failed(
                         profileId,
                         generation,
@@ -429,8 +453,7 @@ public sealed class ApiModelInventoryRefreshService : IApiModelInventoryRefreshS
                     !string.Equals(postRouting.Model, profile.GetEffectiveSelectedModel(), StringComparison.Ordinal) ||
                     string.IsNullOrWhiteSpace(postRouting.ModelCatalogJson))
                 {
-                    _profiles.Save(original);
-                    _modelCache.SetModels(original.Id, routeKey, 1, original.DiscoveredModels ?? []);
+                    RestoreInventory(original, profile, routeKey);
                     return PublishTerminal(profileId, generation, gate, Failed(
                         profileId,
                         generation,
@@ -451,15 +474,32 @@ public sealed class ApiModelInventoryRefreshService : IApiModelInventoryRefreshS
                 // catalog. Inactive refreshes never touch config.toml or the
                 // current Codex process.
                 ReportProgress(profileId, generation, gate, options, "Updating profile catalog...");
-                catalogPath = _catalogs.EnsureProfileModelCatalog(profile);
-                if (string.IsNullOrWhiteSpace(catalogPath))
+                lock (gate.GenerationLock)
                 {
-                    throw new InvalidOperationException("No profile catalog could be generated from the enabled model inventory.");
+                    if (generation != Volatile.Read(ref gate.LatestStarted))
+                    {
+                        RestoreInventory(original, profile, routeKey);
+                        return Superseded(profileId, generation);
+                    }
+
+                    var current = _profiles.GetById(profile.Id);
+                    if (current is null || current.GetModelObservationScope(_secrets?.GetApiKeyRevision(current.EndpointId ?? current.Id))
+                            != (discovery.ModelObservationScope ?? profile.GetModelObservationScope(_secrets?.GetApiKeyRevision(profile.EndpointId ?? profile.Id))) ||
+                        current.ModelInventory?.ComputeInventoryHash() != profile.ModelInventory?.ComputeInventoryHash())
+                    {
+                        throw new InvalidOperationException("The connection changed before its catalog was published.");
+                    }
+
+                    catalogPath = _catalogs.EnsureProfileModelCatalog(profile);
+                    if (string.IsNullOrWhiteSpace(catalogPath))
+                    {
+                        throw new InvalidOperationException("No profile catalog could be generated from the enabled model inventory.");
+                    }
                 }
                 catalogChanged = true;
             }
 
-            var inventoryChanged = !InventoryEquivalent(beforeInventory, profile.ModelInventory);
+            var inventoryChanged = !InventoryEquivalent(beforeInventory, inventory);
             var result = new ModelInventoryRefreshResult
             {
                 ProfileId = profileId,
@@ -490,9 +530,48 @@ public sealed class ApiModelInventoryRefreshService : IApiModelInventoryRefreshS
             // The only config mutation for an active refresh is delegated to
             // the switch transaction, which compensates its own config/process
             // changes. Restore the persisted inventory snapshot here too.
-            _profiles.Save(original);
-            _modelCache.SetModels(original.Id, routeKey, 1, original.DiscoveredModels ?? []);
+            if (inventoryPublished) RestoreInventory(original, profile, routeKey);
             return PublishTerminal(profileId, generation, gate, Failed(profileId, generation, observedAt, "CatalogOrReconciliationFailed", Sanitize(ex.Message)));
+        }
+    }
+
+    private void RestoreInventory(ApiProviderProfile original, ApiProviderProfile published, string routeKey)
+    {
+        if (_profiles.TryUpdateModelInventory(published, original))
+        {
+            _modelCache.SetModels(original.Id, routeKey, 1, original.DiscoveredModels ?? []);
+        }
+    }
+
+    private ApiProviderModelSelectionResult SelectManagedModel(ApiProviderProfile original, string modelSlug, long generation)
+    {
+        var profile = CloneProfile(original);
+        profile.SetSelectedModel(modelSlug);
+        if (!TryValidateSelectedModel(profile, out var error))
+        {
+            return new(profile.Id, generation, modelSlug, ApiProviderModelSelectionOutcome.Failed,
+                error, WasActiveTarget: false, Persisted: false, RuntimeVerified: false, RuntimeRestarted: false);
+        }
+
+        if (!_profiles.TryUpdateModelInventory(original, profile))
+        {
+            return new(profile.Id, generation, modelSlug, ApiProviderModelSelectionOutcome.Failed,
+                "The connection changed while selecting the default model.", false, false, false, false);
+        }
+
+        try
+        {
+            if (_catalogs.EnsureProfileModelCatalog(profile) is null)
+                throw new InvalidOperationException("The selected model could not be published.");
+
+            return new(profile.Id, generation, modelSlug, ApiProviderModelSelectionOutcome.Selected,
+                "The managed profile's model was saved.", false, true, false, false);
+        }
+        catch (Exception exception) when (exception is IOException or InvalidDataException or InvalidOperationException)
+        {
+            _profiles.TryUpdateModelInventory(profile, original);
+            return new(profile.Id, generation, modelSlug, ApiProviderModelSelectionOutcome.Failed,
+                Sanitize(exception.Message), false, false, false, false);
         }
     }
 
@@ -695,6 +774,7 @@ public sealed class ApiModelInventoryRefreshService : IApiModelInventoryRefreshS
                 SelectedModel = source.ModelInventory.SelectedModel,
                 DiscoveryStatus = source.ModelInventory.DiscoveryStatus,
                 LastDiscoveryAt = source.ModelInventory.LastDiscoveryAt,
+                ObservationScope = source.ModelInventory.ObservationScope,
             },
             CompatibilityLevel = source.CompatibilityLevel,
             LastProbeReport = source.LastProbeReport,
@@ -713,6 +793,9 @@ public sealed class ApiModelInventoryRefreshService : IApiModelInventoryRefreshS
             ContextWindow = source.ContextWindow,
             ContextEvidence = source.ContextEvidence,
             Capabilities = source.Capabilities,
+            ObservedReasoning = source.ObservedReasoning,
+            UserReasoning = source.UserReasoning,
+            NativeUltraReasoning = source.NativeUltraReasoning,
             UserOverrides = CloneOverrides(source.UserOverrides),
         };
 

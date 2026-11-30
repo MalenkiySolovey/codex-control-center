@@ -46,6 +46,19 @@ public interface IApiProviderStore
     void Save(ApiProviderProfile profile);
     /// <summary>Updates only billing observations when the profile identity still matches the captured profile.</summary>
     bool TryUpdateBillingSnapshot(ApiProviderProfile expectedProfile, ProviderBillingSnapshot snapshot);
+    bool TryUpdateModelInventory(ApiProviderProfile expected, ApiProviderProfile updated)
+    {
+        if (GetById(expected.Id) is not { } current || current.Status != expected.Status ||
+            current.GetModelObservationScope(null) != expected.GetModelObservationScope(null) ||
+            current.ModelInventory?.ComputeInventoryHash() != expected.ModelInventory?.ComputeInventoryHash() ||
+            !string.Equals(current.GetEffectiveSelectedModel(), expected.GetEffectiveSelectedModel(), StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        Save(updated);
+        return true;
+    }
     void SaveAll(IEnumerable<ApiProviderProfile> profiles, ApiProviderSaveIntent intent = ApiProviderSaveIntent.NormalUpdate);
     bool Delete(Guid id);
     bool SetStatus(Guid id, ApiProviderProfileStatus status);

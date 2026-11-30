@@ -91,6 +91,8 @@ public sealed partial class ApiProviderItemViewModel : ObservableObject
     public ProviderDescriptor? Descriptor { get; private set; }
 
     public Guid Id => Profile.Id;
+    public string ProfileFilesLabel => Strings.Current.ProfileConfigurationFiles;
+    public string ProfileActionsLabel => Strings.Current.ApiProfileActions(DisplayName);
     public string StableCodexProviderId => Profile.StableCodexProviderId;
     public string? CatalogProviderId => Profile.CatalogProviderId;
 

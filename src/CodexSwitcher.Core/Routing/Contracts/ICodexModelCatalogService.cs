@@ -32,4 +32,7 @@ public interface ICodexModelCatalogService
         long? contextWindowTokens = null,
         CodexModelOverrides? modelOverrides = null,
         EffectiveToolPolicy? toolPolicy = null);
+
+    /// <summary>Finds the previously verified immutable catalog backing this profile's canonical file.</summary>
+    string? FindPublishedProfileModelCatalog(ApiProviderProfile profile, EffectiveToolPolicy? toolPolicy = null) => null;
 }

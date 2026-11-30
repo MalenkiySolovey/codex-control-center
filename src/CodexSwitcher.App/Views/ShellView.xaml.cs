@@ -1,3 +1,4 @@
+using Codex.RuntimeKit.Configuration;
 using CodexSwitcher.Core.Accounts.Contracts;
 using CodexSwitcher.Core.Accounts.Formatting;
 using CodexSwitcher.Core.Accounts.Models;
@@ -38,6 +39,7 @@ using CodexSwitcher.Infra.Codex.Threads;
 using CodexSwitcher.Infra.Codex.Usage;
 using CodexSwitcher.Infra.Common.Logging;
 using CodexSwitcher.Infra.Common.Storage;
+using CodexSwitcher.Infra.Common.Paths;
 using CodexSwitcher.Infra.Common.Time;
 using CodexSwitcher.Infra.Providers.Inspection;
 using CodexSwitcher.Infra.Providers.Secrets;
@@ -69,6 +71,9 @@ public sealed partial class ShellView : UserControl
     private const double MaximumShellZoom = 1.5;
     private const double ShellZoomPerWheelNotch = 1.1;
     private Func<SettingsViewModel>? _settingsVmFactory;
+    private AppPaths _profilePaths = null!;
+    private ICodexModelCatalogService _profileCatalogs = null!;
+    private ICodexLaunchService _managedLaunches = null!;
     private Action? _pendingApiProviderMenuAction;
     private Action? _pendingAccountMenuAction;
     private double _shellZoomFactor = 1;
@@ -203,10 +208,14 @@ public sealed partial class ShellView : UserControl
         toolbar.Margin = useCompactLayout ? new Thickness(0, 8, 0, 0) : new Thickness(0);
     }
 
-    public void Initialize(ShellViewModel viewModel, Func<SettingsViewModel> settingsVmFactory)
+    public void Initialize(ShellViewModel viewModel, Func<SettingsViewModel> settingsVmFactory,
+        AppPaths paths, ICodexModelCatalogService catalogs, ICodexLaunchService managedLaunches)
     {
         ViewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
         _settingsVmFactory = settingsVmFactory ?? throw new ArgumentNullException(nameof(settingsVmFactory));
+        _profilePaths = paths ?? throw new ArgumentNullException(nameof(paths));
+        _profileCatalogs = catalogs ?? throw new ArgumentNullException(nameof(catalogs));
+        _managedLaunches = managedLaunches ?? throw new ArgumentNullException(nameof(managedLaunches));
     }
 
     private void TrySetTitleBarIcon()
@@ -361,6 +370,108 @@ public sealed partial class ShellView : UserControl
 
     private void OnMoveDownAccountClick(object sender, RoutedEventArgs e) =>
         QueueAccountMenuAction(sender, item => ViewModel.Accounts.MoveDownCommand.Execute(item));
+
+    private void OnAccountProfileFilesClick(object sender, RoutedEventArgs e) =>
+        QueueAccountMenuAction(sender, async item => await ShowProfileFilesAsync(item.Id, provider: null));
+
+    private void OnApiProfileFilesClick(object sender, RoutedEventArgs e) =>
+        QueueProviderMenuAction(sender, async item => await ShowProfileFilesAsync(item.Id, item.Profile));
+
+    private async Task ShowProfileFilesAsync(Guid id, ApiProviderProfile? provider)
+    {
+        var files = _profilePaths.GetCodexProfileFiles(id, api: provider is not null);
+        var body = new StackPanel { Spacing = 10 };
+        var status = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        void RefreshStatus()
+        {
+            var session = _managedLaunches.GetRunningSessions().FirstOrDefault(item =>
+                item.CredentialProfileId == id && item.ConfigurationRevision is not null);
+            status.Text = session?.ProfileRevisionState switch
+            {
+                CodexProfileRevisionState.Pending => Loc.ProfileConfigWaiting,
+                CodexProfileRevisionState.InvalidSource => Loc.ProfileConfigInvalid,
+                CodexProfileRevisionState.BindingChanged => Loc.ProfileConfigBindingChanged,
+                CodexProfileRevisionState.RuntimeUnverified => Loc.ProfileConfigRuntimeUnverified,
+                CodexProfileRevisionState.RequiresNewDesktopSession => Loc.ProfileConfigRequiresNewDesktopSession,
+                _ => session?.ConfigurationRevision is { } revision
+                    ? Loc.ProfileConfigStarted(revision[..Math.Min(12, revision.Length)])
+                    : Loc.ProfileConfigInactive,
+            };
+        }
+        try
+        {
+            files.EnsureConfiguration();
+            RefreshStatus();
+            body.Children.Add(new TextBlock { Text = files.ConfigurationPath, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+            AddProfileFileButton(body, Loc.ProfileOpenConfig, files.ConfigurationPath, status);
+            AddProfileFileButton(body, Loc.ProfileOpenFolder, files.DirectoryPath, status);
+            if (provider is not null && files.CatalogPath is { } catalog)
+            {
+                body.Children.Add(new TextBlock { Text = catalog, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+                body.Children.Add(new TextBlock { Text = Loc.ProfileGeneratedCatalog, TextWrapping = TextWrapping.Wrap });
+                var button = AddProfileFileButton(body, Loc.ProfileOpenCatalog, catalog, status, openOnClick: false);
+                button.Click += async (_, _) =>
+                {
+                    button.IsEnabled = false;
+                    try
+                    {
+                        if (!File.Exists(catalog)) await Task.Run(() => _profileCatalogs.EnsureProfileModelCatalog(provider));
+                        OpenProfileFile(catalog, status);
+                    }
+                    catch (Exception exception) when (exception is IOException or InvalidDataException or
+                        InvalidOperationException or UnauthorizedAccessException)
+                    {
+                        status.Text = Loc.ProfileFilesFailed;
+                    }
+                    finally
+                    {
+                        button.IsEnabled = true;
+                    }
+                };
+            }
+        }
+        catch (Exception exception) when (exception is IOException or InvalidDataException or
+            UnauthorizedAccessException or InvalidOperationException)
+        {
+            status.Text = Loc.ProfileFilesFailed;
+        }
+
+        body.Children.Add(status);
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = Loc.ProfileConfigurationFiles,
+            Content = new ScrollViewer { Content = body },
+            CloseButtonText = Loc.Close,
+        };
+        void SessionsChanged(object? sender, EventArgs args) => DispatcherQueue.TryEnqueue(RefreshStatus);
+        _managedLaunches.SessionsChanged += SessionsChanged;
+        try { await dialog.ShowAsync(); }
+        finally { _managedLaunches.SessionsChanged -= SessionsChanged; }
+    }
+
+    private Button AddProfileFileButton(StackPanel panel, string label, string path, TextBlock status, bool openOnClick = true)
+    {
+        var button = new Button { Content = label };
+        if (openOnClick) button.Click += (_, _) => OpenProfileFile(path, status);
+        panel.Children.Add(button);
+        return button;
+    }
+
+    private void OpenProfileFile(string path, TextBlock status)
+    {
+        try
+        {
+            CodexProfileFiles.ValidateLocalPath(path);
+            if (!File.Exists(path) && !Directory.Exists(path)) throw new FileNotFoundException();
+            using var started = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
+        }
+        catch (Exception exception) when (exception is IOException or InvalidDataException or
+            UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            status.Text = Loc.ProfileFilesFailed;
+        }
+    }
 
     private void OnSwitchClick(object sender, RoutedEventArgs e)
     {

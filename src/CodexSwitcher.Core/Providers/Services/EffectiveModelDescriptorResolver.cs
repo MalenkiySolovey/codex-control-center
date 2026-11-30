@@ -1,6 +1,4 @@
 using Codex.RuntimeKit.Configuration;
-using System;
-using System.Collections.Generic;
 using CodexSwitcher.Core.Providers.Catalog;
 using CodexSwitcher.Core.Providers.Contracts;
 using CodexSwitcher.Core.Providers.Models;
@@ -8,11 +6,7 @@ using CodexSwitcher.Core.Routing.Models;
 
 namespace CodexSwitcher.Core.Providers.Services;
 
-/// <summary>
-/// Domain service that determines the effective model descriptor and builds compliant catalog dictionary entries.
-/// Intersects model facts, provider route capabilities, runtime capabilities, and user overrides.
-/// Strictly omits unsupported tools (e.g. freeform patch, tool search, hosted search on Modelflare Grok).
-/// </summary>
+/// <summary>Resolves provider facts and Control Center user choices before native catalog serialization.</summary>
 public sealed class EffectiveModelDescriptorResolver : IEffectiveModelDescriptorResolver
 {
     private readonly ICodexModelMetadataResolver _metadataResolver;
@@ -32,174 +26,69 @@ public sealed class EffectiveModelDescriptorResolver : IEffectiveModelDescriptor
     {
         ArgumentNullException.ThrowIfNull(modelItem);
         ArgumentNullException.ThrowIfNull(profile);
-
         var slug = !string.IsNullOrWhiteSpace(modelItem.Slug)
             ? modelItem.Slug
-            : (!string.IsNullOrWhiteSpace(profile.GetEffectiveSelectedModel())
-                ? profile.GetEffectiveSelectedModel()!
-                : "default-model");
-
-        // The endpoint/profile nickname identifies credentials and routing,
-        // never the model itself. Keep a provider-reported inventory display
-        // name when present; otherwise use only a conservative cosmetic slug
-        // representation. No capability facts are inferred from the slug.
+            : profile.GetEffectiveSelectedModel() ?? throw new InvalidDataException("The model has no provider ID.");
         var displayName = !string.IsNullOrWhiteSpace(modelItem.DisplayName)
             ? modelItem.DisplayName
             : ModelDisplayName.FromSlug(slug);
 
-        // 1. Resolve context only from explicit provider/user metadata or
-        // documentation-backed facts. Unknown context remains unknown; the
-        // model slug is not a safe source for a token-window estimate.
-        var limitFact = _metadataResolver.ResolveLimitFact(slug);
-        var documentedContext = limitFact.IsKnown ? limitFact.DocumentedMaxContext : null;
-        var requestedContext = modelItem.UserOverrides?.ContextWindowTokens
+        var documentedWindow = Uri.TryCreate(profile.BaseUrl, UriKind.Absolute, out var endpoint) &&
+            endpoint.Scheme == Uri.UriSchemeHttps && endpoint.IdnHost == "api.openai.com"
+            ? _metadataResolver.ResolveLimitFact(slug).DocumentedMaxContext
+            : null;
+        var observedWindow = string.IsNullOrWhiteSpace(modelItem.ContextEvidence) ? null : modelItem.ContextWindow;
+        var knownWindow = observedWindow ?? documentedWindow;
+        var requestedWindow = modelItem.UserOverrides?.ContextWindowTokens
             ?? (isSelectedModel ? profile.ModelOverrides?.ContextWindowTokens : null)
-            ?? modelItem.ContextWindow
-            ?? documentedContext;
-        var maxContext = documentedContext ?? requestedContext;
-        var targetContext = requestedContext.HasValue && documentedContext.HasValue
-            ? Math.Min(requestedContext.Value, documentedContext.Value)
-            : requestedContext;
+            ?? modelItem.ContextWindow ?? knownWindow;
+        var targetWindow = requestedWindow is { } requested && knownWindow is { } limit
+            ? Math.Min(requested, limit)
+            : requestedWindow;
 
-        // 2. Resolve Reasoning Effort & Verbosity
         var reasoningEffort = modelItem.UserOverrides?.ReasoningEffort
             ?? (isSelectedModel ? profile.ModelOverrides?.ReasoningEffort : null)
             ?? CodexReasoningEffort.Default;
+        var explicitEffort = reasoningEffort.ToNativeName();
+        var observation = modelItem.ObservedReasoning;
+        var choice = modelItem.UserReasoning;
+        var supported = choice?.SupportedEfforts ?? observation?.SupportedEfforts
+            ?? (explicitEffort is null ? [] : new[] { explicitEffort });
+        if (choice is not null && observation is not null &&
+            choice.SupportedEfforts.Any(value => value != "ultra" && !observation.SupportedEfforts.Contains(value, StringComparer.Ordinal)))
+        {
+            throw new InvalidDataException("The user-defined reasoning choices conflict with the provider's advertised model capabilities.");
+        }
 
         var verbosity = modelItem.UserOverrides?.Verbosity
             ?? (isSelectedModel ? profile.ModelOverrides?.Verbosity : null)
             ?? CodexVerbosity.Default;
-
-        // 3. Resolve Tool Policy (Route & Provider evidence)
-        var effectivePolicy = toolPolicy ?? EffectiveToolPolicy.Resolve(profile);
-
-        var allowFreeformApplyPatch = effectivePolicy.AllowCustomFreeformApplyPatch;
-        var allowToolSearch = effectivePolicy.AllowToolSearch;
-        var allowHostedWebSearch = effectivePolicy.AllowHostedWebSearch;
-
-        // 4. Resolve Modalities & Streaming
-        var supportsImages = modelItem.Capabilities == null || modelItem.Capabilities.Vision.State != CapabilityEvidenceState.ProbeFailed;
-        var supportsStreaming = true;
-
-        var priority = isSelectedModel ? 10 : 1;
-
+        var policy = toolPolicy ?? EffectiveToolPolicy.Resolve(profile);
         return new EffectiveModelDescriptor(
-            Slug: slug,
-            DisplayName: displayName,
-            ContextWindow: targetContext,
-            MaxContextWindow: maxContext,
-            ReasoningEffort: reasoningEffort,
-            Verbosity: verbosity,
-            AllowFreeformApplyPatch: allowFreeformApplyPatch,
-            AllowToolSearch: allowToolSearch,
-            AllowHostedWebSearch: allowHostedWebSearch,
-            SupportsImages: supportsImages,
-            SupportsStreaming: supportsStreaming,
-            Priority: priority);
+            slug, displayName, targetWindow, knownWindow, reasoningEffort, verbosity,
+            policy.AllowCustomFreeformApplyPatch, policy.AllowToolSearch, policy.AllowHostedWebSearch,
+            modelItem.Capabilities?.Vision.State is CapabilityEvidenceState.Documented or CapabilityEvidenceState.ProbePassed,
+            SupportsStreaming: true, Priority: isSelectedModel ? 10 : 1)
+        {
+            SupportedReasoningEfforts = supported,
+            DefaultReasoningEffort = choice?.DefaultEffort ?? explicitEffort ?? observation?.DefaultEffort,
+            NativeUltraReasoning = modelItem.NativeUltraReasoning,
+            Enabled = modelItem.Enabled && (modelItem.Availability != ModelAvailability.NotReported ||
+                modelItem.DiscoverySource is ModelDiscoverySource.Manual or ModelDiscoverySource.Mixed),
+        };
     }
 
-    public Dictionary<string, object?> BuildCatalogEntry(
-        EffectiveModelDescriptor descriptor,
-        bool isLegacyRuntime = false)
+    public Dictionary<string, object?> BuildCatalogEntry(EffectiveModelDescriptor descriptor, bool isLegacyRuntime = false)
     {
         ArgumentNullException.ThrowIfNull(descriptor);
-
-        if (isLegacyRuntime)
-        {
-            var legacyEntry = new Dictionary<string, object?>
-            {
-                ["slug"] = descriptor.Slug,
-                ["display_name"] = descriptor.DisplayName,
-                ["description"] = "Switchboard-managed model configuration",
-                ["supported_reasoning_levels"] = new[] { "none", "low", "medium", "high", "xhigh" },
-                ["default_reasoning_level"] = "none",
-                ["shell_type"] = "generic",
-                ["visibility"] = "visible",
-                ["supported_in_api"] = true,
-                ["priority"] = descriptor.Priority,
-                ["supports_streaming"] = descriptor.SupportsStreaming,
-                ["supports_tools"] = true,
-                ["supports_images"] = descriptor.SupportsImages
-            };
-            AddContextFields(legacyEntry, descriptor);
-            return legacyEntry;
-        }
-
-        var defaultReasoning = descriptor.ReasoningEffort switch
-        {
-            CodexReasoningEffort.None => "none",
-            CodexReasoningEffort.Minimal => "low",
-            CodexReasoningEffort.Low => "low",
-            CodexReasoningEffort.Medium => "medium",
-            CodexReasoningEffort.High => "high",
-            CodexReasoningEffort.XHigh => "xhigh",
-            _ => "none"
-        };
-
-        var supportVerbosity = descriptor.Verbosity is not CodexVerbosity.Default;
-        var defaultVerbosity = descriptor.Verbosity switch
-        {
-            CodexVerbosity.Low => "low",
-            CodexVerbosity.Medium => "medium",
-            CodexVerbosity.High => "high",
-            _ => "low"
-        };
-
-        var modernEntry = new Dictionary<string, object?>
-        {
-            ["slug"] = descriptor.Slug,
-            ["display_name"] = descriptor.DisplayName,
-            ["description"] = "Switchboard-managed model configuration",
-            ["default_reasoning_level"] = defaultReasoning,
-            ["supported_reasoning_levels"] = new object[]
-            {
-                new Dictionary<string, string> { ["effort"] = "none", ["description"] = "No reasoning effort" },
-                new Dictionary<string, string> { ["effort"] = "low", ["description"] = "Fast responses with lighter reasoning" },
-                new Dictionary<string, string> { ["effort"] = "medium", ["description"] = "Balances speed and reasoning depth" },
-                new Dictionary<string, string> { ["effort"] = "high", ["description"] = "Greater reasoning depth for complex problems" },
-                new Dictionary<string, string> { ["effort"] = "xhigh", ["description"] = "Extra high reasoning depth" }
-            },
-            ["shell_type"] = "unified_exec",
-            ["visibility"] = "list",
-            ["supported_in_api"] = true,
-            ["priority"] = descriptor.Priority,
-            ["support_verbosity"] = supportVerbosity,
-            ["default_verbosity"] = defaultVerbosity,
-            ["supports_reasoning_summaries"] = true,
-            ["default_reasoning_summary"] = "none",
-            ["web_search_tool_type"] = descriptor.AllowHostedWebSearch ? "text_and_image" : "none",
-            ["truncation_policy"] = new Dictionary<string, object> { ["mode"] = "tokens", ["limit"] = 10000 },
-            ["supports_parallel_tool_calls"] = true,
-            ["supports_image_detail_original"] = true,
-            ["supports_search_tool"] = descriptor.AllowToolSearch,
-            ["input_modalities"] = descriptor.SupportsImages ? new[] { "text", "image" } : new[] { "text" },
-            ["effective_context_window_percent"] = 95,
-            ["experimental_supported_tools"] = Array.Empty<string>(),
-            ["base_instructions"] = "You are a helpful AI assistant."
-        };
-
-        AddContextFields(modernEntry, descriptor);
-
-        if (descriptor.AllowFreeformApplyPatch)
-        {
-            modernEntry["apply_patch_tool_type"] = "freeform";
-        }
-
-        return modernEntry;
-    }
-
-    private static void AddContextFields(
-        Dictionary<string, object?> entry,
-        EffectiveModelDescriptor descriptor)
-    {
-        if (descriptor.ContextWindow.HasValue)
-        {
-            entry["context_window"] = descriptor.ContextWindow.Value;
-        }
-
-        if (descriptor.MaxContextWindow.HasValue)
-        {
-            entry["max_context_window"] = descriptor.MaxContextWindow.Value;
-        }
+        var selected = descriptor.DefaultReasoningEffort ?? descriptor.ReasoningEffort.ToNativeName();
+        var supported = descriptor.SupportedReasoningEfforts ?? (selected is null ? [] : new[] { selected });
+        return CodexModelCatalog.BuildEntry(new CodexCatalogModel(
+            descriptor.Slug, descriptor.DisplayName, supported, selected,
+            descriptor.ContextWindow, descriptor.MaxContextWindow, descriptor.Verbosity,
+            descriptor.Enabled, descriptor.AllowFreeformApplyPatch, descriptor.AllowToolSearch,
+            descriptor.AllowHostedWebSearch, descriptor.SupportsImages, descriptor.SupportsStreaming,
+            descriptor.SupportsReasoningSummaries, descriptor.Priority, descriptor.NativeUltraReasoning),
+            isLegacyRuntime ? CodexModelCatalogFormat.LegacyArray : descriptor.CatalogFormat);
     }
 }

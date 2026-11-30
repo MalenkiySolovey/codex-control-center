@@ -66,6 +66,9 @@ public sealed partial class LaunchProfilesViewModel : ObservableObject, IDisposa
     public partial bool ShareChatsWithMainCodex { get; set; }
 
     [ObservableProperty]
+    public partial bool UseManagedWorkspace { get; set; }
+
+    [ObservableProperty]
     public partial string WorkingDirectory { get; set; } = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
     [ObservableProperty]
@@ -73,6 +76,7 @@ public sealed partial class LaunchProfilesViewModel : ObservableObject, IDisposa
 
     public bool ShowApiModel => SelectedTargetKindIndex == 1;
     public bool ShowDesktopRuntimeWarning => SelectedRuntimeKindIndex == 1;
+    public bool ShowManagedWorkspace => SelectedRuntimeKindIndex == 1 && !ShareChatsWithMainCodex;
     public bool HasProfiles => Profiles.Count > 0;
     public bool ShowNoSearchResults => HasProfiles && FilteredProfiles.Count == 0;
     public bool HasRunningSessions => RunningSessions.Count > 0;
@@ -116,8 +120,13 @@ public sealed partial class LaunchProfilesViewModel : ObservableObject, IDisposa
         RefreshTargetChoices();
     }
 
-    partial void OnSelectedRuntimeKindIndexChanged(int value) =>
+    partial void OnSelectedRuntimeKindIndexChanged(int value)
+    {
         OnPropertyChanged(nameof(ShowDesktopRuntimeWarning));
+        OnPropertyChanged(nameof(ShowManagedWorkspace));
+    }
+
+    partial void OnShareChatsWithMainCodexChanged(bool value) => OnPropertyChanged(nameof(ShowManagedWorkspace));
 
     partial void OnSelectedCredentialProfileIdChanged(Guid? value)
     {
@@ -252,6 +261,7 @@ public sealed partial class LaunchProfilesViewModel : ObservableObject, IDisposa
         SelectedCredentialProfileId = null;
         Model = string.Empty;
         ShareChatsWithMainCodex = false;
+        UseManagedWorkspace = false;
         WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         Arguments = string.Empty;
         OnPropertyChanged(nameof(EditorTitle));
@@ -284,6 +294,7 @@ public sealed partial class LaunchProfilesViewModel : ObservableObject, IDisposa
         SelectedCredentialProfileId = profile.CredentialProfileId;
         Model = profile.Model ?? string.Empty;
         ShareChatsWithMainCodex = profile.ShareChatsWithMainCodex;
+        UseManagedWorkspace = profile.UseManagedWorkspace;
         WorkingDirectory = profile.WorkingDirectory;
         Arguments = profile.Arguments;
         OnPropertyChanged(nameof(EditorTitle));
@@ -348,6 +359,7 @@ public sealed partial class LaunchProfilesViewModel : ObservableObject, IDisposa
         saved.CredentialProfileId = selectedCredentialProfileId;
         saved.Model = exactModel;
         saved.ShareChatsWithMainCodex = ShareChatsWithMainCodex;
+        saved.UseManagedWorkspace = ShowManagedWorkspace && UseManagedWorkspace;
         saved.WorkingDirectory = WorkingDirectory?.Trim() ?? string.Empty;
         saved.Arguments = Arguments ?? string.Empty;
         if (existingIndex >= 0)

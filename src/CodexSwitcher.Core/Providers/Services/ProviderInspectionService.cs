@@ -446,16 +446,19 @@ public sealed class ProviderInspectionService : IProviderInspectionService
         }
 
         var secretOwnerId = profile.EndpointId ?? profile.Id;
+        var credentialRevision = _secretStore.GetApiKeyRevision(secretOwnerId);
         var apiKey = _secretStore.GetApiKey(secretOwnerId);
+        var scope = profile.GetModelObservationScope(credentialRevision);
         var descriptor = !string.IsNullOrWhiteSpace(profile.CatalogProviderId)
             ? _catalogService.GetDescriptor(profile.CatalogProviderId)
             : null;
-        var routeKey = !string.IsNullOrWhiteSpace(profile.SelectedRouteId)
-            ? profile.SelectedRouteId
-            : profile.BaseUrl;
-
         try
         {
+            if (!StillCurrent())
+            {
+                return StaleObservation();
+            }
+
             ApiProviderSnapshot snapshot;
             if (descriptor is not null)
             {
@@ -475,12 +478,12 @@ public sealed class ProviderInspectionService : IProviderInspectionService
                     cancellationToken).ConfigureAwait(false);
             }
 
-            if (snapshot.Models.Count > 0 && _modelCache is not null)
+            if (!StillCurrent())
             {
-                _modelCache.SetModels(profile.Id, routeKey, 1, snapshot.Models);
+                return StaleObservation();
             }
 
-            return snapshot;
+            return snapshot with { ModelObservationScope = scope };
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -495,6 +498,16 @@ public sealed class ProviderInspectionService : IProviderInspectionService
                 LastCheckedAt = DateTimeOffset.UtcNow,
             };
         }
+
+        bool StillCurrent() => _apiProviderStore.GetById(providerProfileId) is { } current &&
+            current.Status == profile.Status && string.Equals(scope, current.GetModelObservationScope(
+                _secretStore.GetApiKeyRevision(current.EndpointId ?? current.Id)), StringComparison.Ordinal);
+
+        static ApiProviderSnapshot StaleObservation() => new()
+        {
+            ConnectionStatus = HealthStatus.Unknown,
+            Error = "The connection or its credential changed during model discovery. Refresh the current connection again.",
+        };
     }
 
     private static string SanitizeMessage(string message)

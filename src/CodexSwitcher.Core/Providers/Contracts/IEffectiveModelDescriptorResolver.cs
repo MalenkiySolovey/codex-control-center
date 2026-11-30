@@ -22,7 +22,15 @@ public sealed record EffectiveModelDescriptor(
     bool AllowHostedWebSearch,
     bool SupportsImages,
     bool SupportsStreaming,
-    int Priority = 1);
+    int Priority = 1)
+{
+    public IReadOnlyList<string>? SupportedReasoningEfforts { get; init; }
+    public string? DefaultReasoningEffort { get; init; }
+    public CodexUltraReasoning? NativeUltraReasoning { get; init; }
+    public CodexModelCatalogFormat CatalogFormat { get; init; } = CodexModelCatalogFormat.OpenReasoningModelInfo;
+    public bool Enabled { get; init; } = true;
+    public bool SupportsReasoningSummaries { get; init; }
+}
 
 /// <summary>
 /// Domain service that determines the effective model descriptor and builds compliant catalog dictionary entries.

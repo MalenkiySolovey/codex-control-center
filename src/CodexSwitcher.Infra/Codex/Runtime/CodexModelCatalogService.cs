@@ -35,11 +35,11 @@ public sealed class CodexModelCatalogService : ICodexModelCatalogService
     private readonly ICodexRuntimeResolver? _runtimeResolver;
     private readonly ICodexModelMetadataResolver _metadataResolver;
     private readonly IEffectiveModelDescriptorResolver _descriptorResolver;
+    private readonly IApiKeySecretStore? _secrets;
     private readonly Action<string, string>? _customValidator;
     private readonly object _sync = new();
 
     private string? _cachedRuntimeKey;
-    private List<Dictionary<string, object?>>? _cachedBundledModels;
     private readonly Dictionary<string, (long? Context, string Path, string ContentHash)> _catalogCache = new(StringComparer.OrdinalIgnoreCase);
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -70,7 +70,8 @@ public sealed class CodexModelCatalogService : ICodexModelCatalogService
         ICodexRuntimeResolver? runtimeResolver = null,
         ICodexModelMetadataResolver? metadataResolver = null,
         Action<string, string>? customValidator = null,
-        IEffectiveModelDescriptorResolver? descriptorResolver = null)
+        IEffectiveModelDescriptorResolver? descriptorResolver = null,
+        IApiKeySecretStore? secrets = null)
     {
         _fs = fs ?? throw new ArgumentNullException(nameof(fs));
         _paths = paths ?? throw new ArgumentNullException(nameof(paths));
@@ -78,6 +79,7 @@ public sealed class CodexModelCatalogService : ICodexModelCatalogService
         _metadataResolver = metadataResolver ?? new CodexModelMetadataResolver();
         _customValidator = customValidator;
         _descriptorResolver = descriptorResolver ?? new EffectiveModelDescriptorResolver(_metadataResolver);
+        _secrets = secrets;
     }
 
     public string? EnsureModelCatalog(string modelSlug, long? contextWindowTokens) =>
@@ -126,7 +128,6 @@ public sealed class CodexModelCatalogService : ICodexModelCatalogService
             if (!string.Equals(_cachedRuntimeKey, runtimeKey, StringComparison.OrdinalIgnoreCase))
             {
                 _catalogCache.Clear();
-                _cachedBundledModels = null;
                 _cachedRuntimeKey = runtimeKey;
             }
 
@@ -188,7 +189,14 @@ public sealed class CodexModelCatalogService : ICodexModelCatalogService
         string? modelSlug = null,
         long? contextWindowTokens = null,
         CodexModelOverrides? modelOverrides = null,
-        EffectiveToolPolicy? toolPolicy = null)
+        EffectiveToolPolicy? toolPolicy = null) =>
+        ResolveProfileModelCatalog(profile, modelSlug, contextWindowTokens, modelOverrides, toolPolicy, publish: true);
+
+    public string? FindPublishedProfileModelCatalog(ApiProviderProfile profile, EffectiveToolPolicy? toolPolicy = null) =>
+        ResolveProfileModelCatalog(profile, null, null, null, toolPolicy, publish: false);
+
+    private string? ResolveProfileModelCatalog(ApiProviderProfile profile, string? modelSlug, long? contextWindowTokens,
+        CodexModelOverrides? modelOverrides, EffectiveToolPolicy? toolPolicy, bool publish)
     {
         ArgumentNullException.ThrowIfNull(profile);
 
@@ -219,7 +227,6 @@ public sealed class CodexModelCatalogService : ICodexModelCatalogService
             if (!string.Equals(_cachedRuntimeKey, runtimeKey, StringComparison.OrdinalIgnoreCase))
             {
                 _catalogCache.Clear();
-                _cachedBundledModels = null;
                 _cachedRuntimeKey = runtimeKey;
             }
 
@@ -229,20 +236,17 @@ public sealed class CodexModelCatalogService : ICodexModelCatalogService
             // names when available or a cosmetic slug humanization instead.
             profile.ModelInventory.EnsureSelectedModelMigrated(slug, null, effectiveContext, effectiveOverrides);
 
-            var isLegacy = IsLegacyRuntime(runtimeInfo?.Version);
-            var enabledModels = new List<ApiProviderModelItem>(profile.ModelInventory.GetEnabledModels());
-            if (enabledModels.Count == 0)
+            var format = CodexModelCatalog.FormatForRuntime(runtimeInfo?.Version);
+            var isLegacy = format == CodexModelCatalogFormat.LegacyArray;
+            if (!profile.ModelInventory.Models.Any(model => model.Enabled))
             {
                 return null;
             }
 
-            // Deterministic ordering by Slug Ordinal
-            enabledModels.Sort((a, b) => string.Compare(a.Slug, b.Slug, StringComparison.Ordinal));
-
             var effectiveToolPolicy = toolPolicy ?? EffectiveToolPolicy.Resolve(profile);
             var entries = new List<Dictionary<string, object?>>();
 
-            foreach (var m in enabledModels)
+            foreach (var m in profile.ModelInventory.Models.OrderBy(item => item.Slug, StringComparer.Ordinal))
             {
                 var isSelected = string.Equals(m.Slug, slug, StringComparison.Ordinal);
                 var descriptor = _descriptorResolver.ResolveDescriptor(
@@ -253,29 +257,35 @@ public sealed class CodexModelCatalogService : ICodexModelCatalogService
                     isLegacyRuntime: isLegacy,
                     isSelectedModel: isSelected);
 
-                entries.Add(_descriptorResolver.BuildCatalogEntry(descriptor, isLegacyRuntime: isLegacy));
+                entries.Add(_descriptorResolver.BuildCatalogEntry(descriptor with { CatalogFormat = format }, isLegacyRuntime: isLegacy));
             }
 
-            string catalogJson;
-            if (isLegacy)
-            {
-                catalogJson = JsonSerializer.Serialize(entries, JsonOptions);
-            }
-            else
-            {
-                var payload = new Dictionary<string, object> { ["models"] = entries };
-                catalogJson = JsonSerializer.Serialize(payload, JsonOptions);
-            }
-
+            var catalogJson = CodexModelCatalog.Serialize(entries, format);
             var fullContentHash = ComputeCatalogFullHash(catalogJson);
-            var contentFingerprint = fullContentHash[..16];
-            var profileDir = Path.Combine(_paths.CatalogsDir, profile.Id.ToString("D"), runtimeFingerprint, contentFingerprint);
-            var catalogPath = Path.Combine(profileDir, "models.json");
-            var cacheKey = $"profile:{profile.Id}:{runtimeFingerprint}:{contentFingerprint}";
-
-            if (_catalogCache.TryGetValue(cacheKey, out var cached) && _fs.FileExists(cached.Path))
+            var credentialOwner = profile.EndpointId ?? profile.Id;
+            var credentialRevision = _secrets?.GetApiKeyRevision(credentialOwner);
+            var authorizationScope = ComputeCatalogFullHash(JsonSerializer.Serialize(new
             {
-                return cached.Path;
+                credentialOwner,
+                credentialRevision,
+                profile.BaseUrl,
+                profile.SelectedRouteId,
+                profile.CatalogProviderId,
+                profile.WireApi,
+            }));
+            var profileDir = Path.Combine(_paths.CatalogsDir, profile.Id.ToString("D"), runtimeFingerprint, authorizationScope[..16], fullContentHash);
+            var catalogPath = Path.Combine(profileDir, "models.json");
+            CodexProfileFiles.ValidateLocalPath(catalogPath);
+
+            if (!publish)
+            {
+                var canonical = _paths.GetCodexProfileFiles(profile.Id, api: true).CatalogPath!;
+                CodexProfileFiles.ValidateLocalPath(canonical);
+                return _fs.FileExists(canonical) && _fs.FileExists(catalogPath) &&
+                    CodexProfileRevisionStore.Hash(_fs.ReadAllBytes(canonical)) == fullContentHash &&
+                    CodexProfileRevisionStore.Hash(_fs.ReadAllBytes(catalogPath)) == fullContentHash
+                    ? catalogPath
+                    : null;
             }
 
             if (_fs.FileExists(catalogPath))
@@ -287,7 +297,7 @@ public sealed class CodexModelCatalogService : ICodexModelCatalogService
                     throw new InvalidOperationException($"Catalog content collision or corruption detected at '{catalogPath}'. Existing content hash does not match computed catalog hash.");
                 }
 
-                _catalogCache[cacheKey] = (effectiveContext, catalogPath, contentFingerprint);
+                PublishCanonicalCatalog(profile.Id, catalogJson, fullContentHash);
                 return catalogPath;
             }
 
@@ -308,8 +318,21 @@ public sealed class CodexModelCatalogService : ICodexModelCatalogService
                 throw;
             }
 
-            _catalogCache[cacheKey] = (effectiveContext, catalogPath, contentFingerprint);
+            PublishCanonicalCatalog(profile.Id, catalogJson, fullContentHash);
             return catalogPath;
+        }
+    }
+
+    private void PublishCanonicalCatalog(Guid profileId, string catalogJson, string contentHash)
+    {
+        var profile = _paths.GetCodexProfileFiles(profileId, api: true);
+        profile.EnsureConfiguration();
+        var path = profile.CatalogPath!;
+        CodexProfileFiles.ValidateLocalPath(path);
+        if (!_fs.FileExists(path) || !string.Equals(
+                Convert.ToHexStringLower(SHA256.HashData(_fs.ReadAllBytes(path))), contentHash, StringComparison.Ordinal))
+        {
+            _fs.WriteAllTextAtomic(path, catalogJson);
         }
     }
 
@@ -453,193 +476,6 @@ public sealed class CodexModelCatalogService : ICodexModelCatalogService
             try { process.Kill(entireProcessTree: true); } catch { }
             throw;
         }
-    }
-
-    internal List<Dictionary<string, object?>> GetBundledModels(string? runtimeExe, string? runtimeVersion = null)
-    {
-        if (_cachedBundledModels != null)
-        {
-            return _cachedBundledModels;
-        }
-
-        if (!string.IsNullOrWhiteSpace(runtimeExe) && File.Exists(runtimeExe))
-        {
-            // Primary authority: "debug models --bundled" from the production runtime
-            var result = RunBundledModelsProbe(runtimeExe, "debug models --bundled");
-            if (!result.TimedOut && result.ExitCode == 0 && TryParseModels(result.StandardOutput, out var bundledModels))
-            {
-                _cachedBundledModels = bundledModels;
-                return bundledModels;
-            }
-
-            // Fallback for runtimes where --bundled is not recognized
-            result = RunBundledModelsProbe(runtimeExe, "debug models");
-            if (!result.TimedOut && result.ExitCode == 0 && TryParseModels(result.StandardOutput, out bundledModels))
-            {
-                _cachedBundledModels = bundledModels;
-                return bundledModels;
-            }
-        }
-
-        // Extraction was not possible (no executable or runtime execution failed).
-        // Fallback catalog logic is strictly gated to qualified versions (up to 0.155.x / baseline).
-        if (!IsQualifiedFallbackRuntime(runtimeVersion))
-        {
-            throw new InvalidOperationException(
-                $"Unable to extract bundled model catalog from Codex runtime '{runtimeExe ?? "unknown"}' (version: '{runtimeVersion ?? "unknown"}'). " +
-                "Bundled catalog extraction failed and this runtime version is not qualified for bundled catalog fallback. " +
-                "Fallback is only qualified for runtime versions <= 0.155.x or baseline environments.");
-        }
-
-        _cachedBundledModels = GetDefaultBundledModels();
-        return _cachedBundledModels;
-    }
-
-    private static ProcessRunResult RunBundledModelsProbe(string runtimeExe, string arguments)
-    {
-        var isolatedCodexHome = Path.Combine(Path.GetTempPath(), "codex-model-catalog-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(isolatedCodexHome);
-        try
-        {
-            var environment = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
-            {
-                ["CODEX_HOME"] = isolatedCodexHome,
-                ["CODEX_SQLITE_HOME"] = null,
-                ["OPENAI_API_KEY"] = null,
-                ["CODEX_API_KEY"] = null,
-            };
-            return RunProcessDeadlockSafe(runtimeExe, arguments, environment: environment);
-        }
-        finally
-        {
-            TempCleanup.TryForceDelete(isolatedCodexHome);
-        }
-    }
-
-    private static bool TryParseModels(string rawOutput, out List<Dictionary<string, object?>> models)
-    {
-        models = new();
-        if (string.IsNullOrWhiteSpace(rawOutput))
-        {
-            return false;
-        }
-
-        var json = rawOutput.Trim();
-        if (!json.StartsWith('{'))
-        {
-            var start = json.IndexOf('{');
-            var end = json.LastIndexOf('}');
-            if (start >= 0 && end > start)
-            {
-                json = json.Substring(start, end - start + 1);
-            }
-        }
-
-        try
-        {
-            using var doc = JsonDocument.Parse(json);
-            if (doc.RootElement.TryGetProperty("models", out var modelsElem) && modelsElem.ValueKind == JsonValueKind.Array)
-            {
-                var list = new List<Dictionary<string, object?>>();
-                foreach (var elem in modelsElem.EnumerateArray())
-                {
-                    var dict = JsonSerializer.Deserialize<Dictionary<string, object?>>(elem.GetRawText(), JsonOptions);
-                    if (dict != null)
-                    {
-                        list.Add(dict);
-                    }
-                }
-
-                if (list.Count > 0)
-                {
-                    models = list;
-                    return true;
-                }
-            }
-        }
-        catch
-        {
-            // Parse failure
-        }
-
-        return false;
-    }
-
-    public static bool IsQualifiedFallbackRuntime(string? versionStr)
-    {
-        if (string.IsNullOrWhiteSpace(versionStr) ||
-            versionStr.Equals("unknown", StringComparison.OrdinalIgnoreCase) ||
-            versionStr.Equals("not_found", StringComparison.OrdinalIgnoreCase) ||
-            versionStr.Equals("baseline", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        var clean = versionStr.TrimStart('v');
-        var dash = clean.IndexOf('-');
-        if (dash > 0)
-        {
-            clean = clean[..dash];
-        }
-
-        if (Version.TryParse(clean, out var ver))
-        {
-            return ver < new Version(0, 156, 0);
-        }
-
-        return false;
-    }
-
-    private static List<Dictionary<string, object?>> GetDefaultBundledModels()
-    {
-        return new List<Dictionary<string, object?>>
-        {
-            CreateDefaultBundledModel("gpt-6-astra", "gpt-6-astra", 10),
-            CreateDefaultBundledModel("gpt-5.6-sol", "gpt-5.6-sol", 9),
-            CreateDefaultBundledModel("gpt-5.6-terra", "gpt-5.6-terra", 8),
-            CreateDefaultBundledModel("gpt-5.6-luna", "gpt-5.6-luna", 7),
-            CreateDefaultBundledModel("gpt-5.5", "gpt-5.5", 6),
-            CreateDefaultBundledModel("gpt-5.4", "gpt-5.4", 5),
-        };
-    }
-
-    private static Dictionary<string, object?> CreateDefaultBundledModel(string slug, string displayName, int priority)
-    {
-        return new Dictionary<string, object?>
-        {
-            ["slug"] = slug,
-            ["display_name"] = displayName,
-            ["description"] = "OpenAI Codex standard model",
-            ["default_reasoning_level"] = "none",
-            ["supported_reasoning_levels"] = new object[]
-            {
-                new Dictionary<string, string> { ["effort"] = "none", ["description"] = "No reasoning effort" },
-                new Dictionary<string, string> { ["effort"] = "low", ["description"] = "Fast responses with lighter reasoning" },
-                new Dictionary<string, string> { ["effort"] = "medium", ["description"] = "Balances speed and reasoning depth" },
-                new Dictionary<string, string> { ["effort"] = "high", ["description"] = "Greater reasoning depth for complex problems" },
-                new Dictionary<string, string> { ["effort"] = "xhigh", ["description"] = "Extra high reasoning depth" }
-            },
-            ["shell_type"] = "unified_exec",
-            ["visibility"] = "list",
-            ["supported_in_api"] = true,
-            ["priority"] = priority,
-            ["context_window"] = FallbackContextCeiling,
-            ["max_context_window"] = FallbackContextCeiling,
-            ["support_verbosity"] = false,
-            ["default_verbosity"] = "low",
-            ["supports_reasoning_summaries"] = true,
-            ["default_reasoning_summary"] = "none",
-            ["apply_patch_tool_type"] = "freeform",
-            ["web_search_tool_type"] = "text_and_image",
-            ["truncation_policy"] = new Dictionary<string, object> { ["mode"] = "tokens", ["limit"] = 10000 },
-            ["supports_parallel_tool_calls"] = true,
-            ["supports_image_detail_original"] = true,
-            ["supports_search_tool"] = true,
-            ["input_modalities"] = new[] { "text", "image" },
-            ["effective_context_window_percent"] = 95,
-            ["experimental_supported_tools"] = Array.Empty<string>(),
-            ["base_instructions"] = "You are a helpful AI assistant."
-        };
     }
 
     private void ValidateCatalog(string? runtimeExe, string catalogPath)

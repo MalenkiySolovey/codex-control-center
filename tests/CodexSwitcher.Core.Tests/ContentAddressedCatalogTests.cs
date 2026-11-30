@@ -175,8 +175,15 @@ public sealed class ContentAddressedCatalogTests
         profile.ModelInventory.Models[1].Enabled = false;
         var path3 = service.EnsureProfileModelCatalog(profile);
 
-        // Disabling it should revert the content hash to match path1
-        Assert.Equal(path1, path3);
+        Assert.NotNull(path3);
+        Assert.NotEqual(path1, path3);
+        Assert.NotEqual(path2, path3);
+        var canonical = paths.GetCodexProfileFiles(profile.Id, api: true).CatalogPath!;
+        Assert.Equal(File.ReadAllText(path3), File.ReadAllText(canonical));
+        using var catalog = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path3));
+        var disabled = catalog.RootElement.GetProperty("models").EnumerateArray()
+            .Single(entry => entry.GetProperty("slug").GetString() == "claude-3-5-sonnet");
+        Assert.Equal("hide", disabled.GetProperty("visibility").GetString());
     }
 
     [Fact]

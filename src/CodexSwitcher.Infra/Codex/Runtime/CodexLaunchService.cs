@@ -3,8 +3,13 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Security.Principal;
+using System.Text;
+using System.Text.Json;
+using Codex.RuntimeKit.AppServer;
 using Codex.RuntimeKit.Configuration;
+using Codex.RuntimeKit.Desktop.DebugTransport;
 using Codex.RuntimeKit.Desktop.Discovery;
+using Codex.RuntimeKit.Desktop.Extensions;
 using Codex.RuntimeKit.Desktop.Lifecycle;
 using Codex.RuntimeKit.Lifecycle;
 using CodexSwitcher.Core.Accounts.Contracts;
@@ -17,15 +22,15 @@ using CodexSwitcher.Core.Providers.Models;
 using CodexSwitcher.Core.Routing.Contracts;
 using CodexSwitcher.Core.Security.Secrets;
 using CodexSwitcher.Core.Settings.Models;
+using CodexSwitcher.Infra.Codex.Threads;
 using CodexSwitcher.Infra.Common.Paths;
 
 namespace CodexSwitcher.Infra.Codex.Runtime;
 
 /// <summary>
-/// Launches user-owned interactive Codex CLI or Desktop processes with a per-recipe CODEX_HOME.
-/// ChatGPT auth is copied from the encrypted vault only while a process is running, the
-/// account operation lock is held for that lifetime, and rotated credentials are written
-/// back before the plaintext auth file is removed.
+/// Launches isolated Codex CLI and Desktop processes, including Desktop sessions backed by
+/// the managed workspace. ChatGPT sessions keep the account operation lock for their lifetime.
+/// The standalone launch recovers native credential refreshes before removing its private auth file.
 /// </summary>
 public sealed class CodexLaunchService : ICodexLaunchService
 {
@@ -134,7 +139,17 @@ public sealed class CodexLaunchService : ICodexLaunchService
         lock (_sync)
         {
             return _sessions.Values
-                .Select(session => session.Presentation)
+                .Select(session =>
+                {
+                    if (session.Revisions?.Status is not { } status) return session.Presentation;
+                    return session.Presentation with
+                    {
+                        ConfigurationRevision = status.Applied.RevisionId,
+                        SourceConfigurationHash = status.Applied.SourceHash,
+                        DesiredConfigurationRevision = status.Desired?.RevisionId,
+                        ProfileRevisionState = status.State,
+                    };
+                })
                 .OrderBy(session => session.StartedAt)
                 .ToList();
         }
@@ -228,8 +243,14 @@ public sealed class CodexLaunchService : ICodexLaunchService
         var desktopInstallation = profile.RuntimeKind == CodexLaunchRuntimeKind.Desktop
             ? ResolveDesktopInstallation()
             : null;
+        if (profile.UseManagedWorkspace && !CodexManagedDesktopBackend.Supports(desktopInstallation))
+        {
+            throw new InvalidOperationException("The managed workspace requires a supported Codex Desktop build.");
+        }
+
         var executable = desktopInstallation?.ExecutablePath ?? ResolveExecutable();
         var arguments = CodexProcessLauncher.ParseProfileArguments(profile.Arguments);
+        CodexProfileConfiguration.ValidateLaunchArguments(arguments);
         var workingDirectory = CodexProcessLauncher.ResolveWorkingDirectory(profile.WorkingDirectory);
         var home = GetHomePath(profile);
         if (_fs.FileExists(GetManifestPath(home)) || _fs.FileExists(CodexRuntimeAuthFile.GetPath(home)))
@@ -258,6 +279,8 @@ public sealed class CodexLaunchService : ICodexLaunchService
         IDisposable? profileLock = null;
         Process? startedProcess = null;
         SessionState? createdState = null;
+        CodexManagedDesktopBackend? backend = null;
+        var retainBackendAfterFailure = false;
         byte[]? authJson = null;
         CodexCredentialCommand? credentialCommand = null;
         string? sharedSqliteHome = null;
@@ -360,12 +383,6 @@ public sealed class CodexLaunchService : ICodexLaunchService
                     }
 
                     modelOverrides = inventoryItem.UserOverrides ?? provider.ModelOverrides;
-                    catalogPath = _catalogService.EnsureProfileModelCatalog(
-                        provider,
-                        model,
-                        inventoryItem.UserOverrides?.ContextWindowTokens ?? inventoryItem.ContextWindow,
-                        modelOverrides,
-                        toolPolicy);
                 }
                 else
                 {
@@ -375,18 +392,9 @@ public sealed class CodexLaunchService : ICodexLaunchService
                     }
 
                     modelOverrides = provider.ModelOverrides;
-                    // Legacy API profiles may not have a persisted inventory yet.
-                    // Still build an isolated catalog for the explicitly selected
-                    // model; launching without one exposes Codex's unrelated
-                    // built-in OpenAI model list in this isolated API session.
-                    catalogPath = _catalogService.EnsureProfileModelCatalog(
-                        provider,
-                        model,
-                        modelOverrides?.ContextWindowTokens,
-                        modelOverrides,
-                        toolPolicy);
                 }
 
+                catalogPath = _catalogService.EnsureProfileModelCatalog(provider, toolPolicy: toolPolicy);
                 if (string.IsNullOrWhiteSpace(catalogPath))
                 {
                     throw new InvalidOperationException(
@@ -406,11 +414,30 @@ public sealed class CodexLaunchService : ICodexLaunchService
                 _sharedStorage.Remove(home);
             }
 
-            WriteHomeConfiguration(provider, model, modelOverrides, catalogPath, toolPolicy, home, sharedSqliteHome, credentialCommand);
-            if (provider is not null && model is not null)
+            var connection = _paths.GetCodexProfileFiles(profile.CredentialProfileId, api: provider is not null);
+            var revision = WriteHomeConfiguration(connection, provider, model, modelOverrides, catalogPath, toolPolicy, home,
+                sharedSqliteHome, credentialCommand, credentialOwnerId ?? profile.CredentialProfileId,
+                credentialRevision ?? initialFingerprint!, executable, desktopInstallation?.Version);
+            model = revision.Settings.Model;
+            if (profile.UseManagedWorkspace)
+            {
+                var workspace = new CodexManagedWorkspace(_paths.ManagedWorkspaceDir);
+                _fs.CreateDirectory(workspace.RootDirectory);
+                WindowsSecretDirectory.RestrictToCurrentUser(workspace.RootDirectory);
+                var workerDirectory = Path.Combine(home, "worker");
+                var observer = new CodexAppServerProcessLifecycleObserverAdapter(_processRegistry);
+                backend = provider is null
+                    ? await CodexManagedDesktopBackend.StartOfficialAsync(desktopInstallation!, workspace, revision.Store,
+                        revision.Revision, workingDirectory, workerDirectory, BindManagedChatGptAsync, observer,
+                        cancellationToken).ConfigureAwait(false)
+                    : await CodexManagedDesktopBackend.StartAsync(desktopInstallation!, workspace, revision.Store,
+                        revision.Revision, workingDirectory, workerDirectory, observer, cancellationToken).ConfigureAwait(false);
+            }
+            else if (provider is not null && model is not null)
             {
                 var expectedModels = provider.ModelInventory?.Models
-                    .Where(item => item.Enabled)
+                    .Where(item => item.Enabled && (item.Availability != ModelAvailability.NotReported ||
+                        item.DiscoverySource is ModelDiscoverySource.Manual or ModelDiscoverySource.Mixed))
                     .Select(item => item.Slug)
                     .ToHashSet(StringComparer.Ordinal)
                     ?? new HashSet<string>(StringComparer.Ordinal);
@@ -439,6 +466,9 @@ public sealed class CodexLaunchService : ICodexLaunchService
                 CredentialProfileId = profile.CredentialProfileId,
                 CredentialOwnerId = credentialOwnerId,
                 CredentialRevision = credentialRevision,
+                ConfigurationRevision = revision.Revision.RevisionId,
+                SourceConfigurationHash = revision.Revision.SourceHash,
+                UseManagedWorkspace = profile.UseManagedWorkspace,
                 ProfileName = profile.Name.Trim(),
                 CredentialName = credentialName,
                 Model = model,
@@ -446,14 +476,14 @@ public sealed class CodexLaunchService : ICodexLaunchService
                 ProcessId = 0,
                 ProcessStartedAt = DateTimeOffset.MinValue,
                 ProcessStartMayHaveBeenIssued = false,
-                InitialAuthFingerprint = initialFingerprint,
+                InitialAuthFingerprint = backend is null ? initialFingerprint : null,
             };
 
             // Persist recovery metadata before placing a plaintext OAuth copy in an
             // isolated CODEX_HOME. The false marker proves startup can safely recover
             // this home if the app exits before it records start intent.
             _fs.WriteAllTextAtomic(GetManifestPath(home), manifest.Serialize());
-            if (authJson is not null)
+            if (authJson is not null && backend is null)
             {
                 CodexRuntimeAuthFile.Apply(home, authJson, _fs);
             }
@@ -473,9 +503,11 @@ public sealed class CodexLaunchService : ICodexLaunchService
                     executable, arguments, workingDirectory, home, sharedSqliteHome,
                     ApiKeyEnvironmentVariable: ApiKeyEnvironmentVariable,
                     DesktopInstallation: desktopInstallation,
-                    EnableLoopbackDebugging: CodexDesktopBalanceLaunchPolicy.ShouldEnableLoopbackDebugging(
-                        _settings.CodexDesktopApiBalanceIntegrationEnabled, profile),
-                    DesktopSupervisorProcessId: manifest.DesktopExitSupervisor?.ProcessId));
+                    EnableLoopbackDebugging: desktopInstallation is not null,
+                    DesktopSupervisorProcessId: manifest.DesktopExitSupervisor?.ProcessId)
+                {
+                    ManagedBackend = backend,
+                });
                 RegisterLaunchProcess(startedProcess, profile.RuntimeKind);
             }
             manifest.ProcessId = startedProcess.Id;
@@ -486,6 +518,8 @@ public sealed class CodexLaunchService : ICodexLaunchService
             var presentation = ToSession(manifest, home);
             var state = new SessionState(startedProcess, home, manifest, presentation, profileLock);
             createdState = state;
+            state.Backend = backend;
+            backend?.BindDesktop(startedProcess);
 
             _fs.WriteAllTextAtomic(GetManifestPath(home), manifest.Serialize());
             lock (_sync)
@@ -494,6 +528,25 @@ public sealed class CodexLaunchService : ICodexLaunchService
             }
 
             profileLock = null;
+            var launchModel = profile.Model;
+            state.Revisions = new CodexProfileRevisionCoordinator(revision.Revision,
+                () => PrepareCurrentRevision(connection, revision.Store, revision.Revision, revision.Configuration, launchModel, backend),
+                backend is null ? null : backend.ApplyAsync);
+            state.Revisions.StatusChanged += OnProfileRevisionChanged;
+            state.RevisionWatcher = new CodexProfileRevisionWatcher(connection, state.Revisions.ObserveAsync);
+            if (backend is not null)
+            {
+                backend.Revisions = state.Revisions;
+                backend.NativeIdleBoundary += (_, _) => state.RevisionWatcher?.RequestRead();
+            }
+            state.RevisionWatcher.RequestRead();
+            if (backend is not null && desktopInstallation is not null)
+            {
+                state.ProfileFolderCancellation = new CancellationTokenSource();
+                state.ProfileFolderTask = AttachProfileFolderAsync(state, desktopInstallation, connection,
+                    state.ProfileFolderCancellation.Token);
+            }
+
             WatchProcess(state);
             startedProcess = null;
             if (authJson is not null)
@@ -544,12 +597,14 @@ public sealed class CodexLaunchService : ICodexLaunchService
                         manifest,
                         ToSession(manifest, home, DateTimeOffset.UtcNow),
                         profileLock);
+                    retainedState.Backend = backend;
                     lock (_sync)
                     {
                         _sessions[manifest.SessionId] = retainedState;
                     }
 
                     createdState = retainedState;
+                    retainBackendAfterFailure = true;
                     profileLock = null;
                     try { WatchProcess(retainedState); }
                     catch { }
@@ -587,6 +642,15 @@ public sealed class CodexLaunchService : ICodexLaunchService
             if (authJson is not null)
             {
                 CryptographicOperations.ZeroMemory(authJson);
+            }
+
+            if (backend is not null && !retainBackendAfterFailure)
+            {
+                try { await backend.DisposeAsync().ConfigureAwait(false); }
+                catch (Exception exception) when (exception is IOException or InvalidOperationException or TimeoutException)
+                {
+                    PublishWarning("Could not confirm that the managed Codex App Server exited.");
+                }
             }
 
             profileLock?.Dispose();
@@ -749,7 +813,7 @@ public sealed class CodexLaunchService : ICodexLaunchService
 
     private void RecoverExitedSession(string home, LaunchManifest manifest)
     {
-        if (manifest.TargetKind != CodexLaunchTargetKind.ChatGptAccount)
+        if (manifest.TargetKind != CodexLaunchTargetKind.ChatGptAccount || manifest.UseManagedWorkspace)
         {
             _fs.Delete(GetManifestPath(home));
             return;
@@ -834,10 +898,30 @@ public sealed class CodexLaunchService : ICodexLaunchService
                 return;
             }
 
+            if (state.ProfileFolderCancellation is { } folderCancellation)
+            {
+                await folderCancellation.CancelAsync().ConfigureAwait(false);
+                if (state.ProfileFolderTask is { } task) await task.ConfigureAwait(false);
+                folderCancellation.Dispose();
+                state.ProfileFolderCancellation = null;
+            }
+
+            if (state.Revisions is { } revisions) revisions.StatusChanged -= OnProfileRevisionChanged;
+            if (state.Backend is { } backend)
+            {
+                await backend.DisposeAsync().ConfigureAwait(false);
+                state.Backend = null;
+            }
+            if (state.RevisionWatcher is { } watcher)
+            {
+                await watcher.DisposeAsync().ConfigureAwait(false);
+                state.RevisionWatcher = null;
+            }
+
             var authPath = CodexRuntimeAuthFile.GetPath(state.Home);
             var manifestPath = GetManifestPath(state.Home);
             var keepRecoveryData = false;
-            if (state.ProfileLock is not null && _fs.FileExists(authPath))
+            if (!state.Manifest.UseManagedWorkspace && state.ProfileLock is not null && _fs.FileExists(authPath))
             {
                 keepRecoveryData = !TrySecureCredentialHome(state.Home, state.Manifest.ProfileName);
                 byte[]? bytes = null;
@@ -881,7 +965,7 @@ public sealed class CodexLaunchService : ICodexLaunchService
 
             if (!keepRecoveryData)
             {
-                _fs.Delete(authPath);
+                if (!state.Manifest.UseManagedWorkspace) _fs.Delete(authPath);
                 _fs.Delete(manifestPath);
             }
 
@@ -900,6 +984,41 @@ public sealed class CodexLaunchService : ICodexLaunchService
         finally
         {
             state.CompletionGate.Release();
+        }
+    }
+
+    private static async Task AttachProfileFolderAsync(SessionState state, CodexDesktopInstallation installation,
+        CodexProfileFiles connection, CancellationToken cancellationToken)
+    {
+        var userData = Path.Combine(state.Home, "user-data");
+        var owner = new WindowsCodexDesktopListenerOwnerResolver();
+        var attachment = new CodexDesktopProfileFolderAttachment();
+        try
+        {
+            while (!state.Process.HasExited)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    if (CodexDesktopDebugEndpoint.TryReadManagedProfile(userData, installation.ExecutablePath,
+                            state.Process.Id, state.Manifest.ProcessStartedAt, owner, out var endpoint) && endpoint is not null)
+                    {
+                        var status = await attachment.RunAsync(endpoint, installation.Version, connection,
+                            cancellationToken: cancellationToken).ConfigureAwait(false);
+                        if (status.Succeeded || status.DiagnosticCode == "desktop.profile-folder.version-unverified") return;
+                    }
+                }
+                catch (Exception exception) when (!cancellationToken.IsCancellationRequested &&
+                    exception is OperationCanceledException or IOException or HttpRequestException or System.Net.WebSockets.WebSocketException)
+                {
+                    // The owned renderer can appear late or replace its target during startup.
+                }
+            }
+        }
+        catch (Exception exception) when (exception is OperationCanceledException or UnauthorizedAccessException or
+            ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            // The renderer is auxiliary to the launch. Its lifetime cannot block stopping Codex.
         }
     }
 
@@ -940,23 +1059,135 @@ public sealed class CodexLaunchService : ICodexLaunchService
         return DesktopExitSupervisor.TryStart(executable, manifestPath, sessionId, cancellationToken);
     }
 
-    private void WriteHomeConfiguration(
-        ApiProviderProfile? provider, string? model, CodexModelOverrides? modelOverrides, string? catalogPath,
-        EffectiveToolPolicy? toolPolicy, string home, string? sharedSqliteHome, CodexCredentialCommand? credentialCommand)
+    private (CodexProfileRevision Revision, CodexProfileModelSettings Settings, CodexIsolatedConfig Configuration,
+        CodexProfileRevisionStore Store) WriteHomeConfiguration(
+        CodexProfileFiles connection, ApiProviderProfile? provider, string? model, CodexModelOverrides? modelOverrides,
+        string? catalogPath, EffectiveToolPolicy? toolPolicy, string home, string? sharedSqliteHome,
+        CodexCredentialCommand? credentialCommand, Guid owner, string authorization, string executable, Version? desktopVersion)
     {
-        var transport = provider?.TransportOverrides;
-        var route = provider is null ? null : new CodexIsolatedProviderRoute(
-            provider.StableCodexProviderId, provider.DisplayName, provider.BaseUrl, provider.WireApi, string.Empty,
+        var route = provider is null ? null : BuildProfileRoute(provider, toolPolicy, credentialCommand);
+        var trusted = new CodexIsolatedConfig(model, route, modelOverrides, catalogPath, sharedSqliteHome)
+        {
+            SelectedReasoningEffort = provider?.ModelInventory?.Models.FirstOrDefault(item => item.Slug == model)?.UserReasoning?.DefaultEffort,
+            DesktopVersion = desktopVersion,
+        };
+        var runtime = desktopVersion is not null
+            ? Path.Combine(Path.GetDirectoryName(executable)!, "resources", "codex.exe")
+            : executable;
+        using var runtimeStream = File.OpenRead(runtime);
+        var runtimeIdentity = Convert.ToHexStringLower(SHA256.HashData(runtimeStream));
+        var routeRevision = ProfileRouteRevision(route);
+        var store = new CodexProfileRevisionStore(_paths.ManagedProfileRevisionsDir, _paths.CatalogsDir, _fs);
+        connection.EnsureConfiguration();
+        var revision = store.Prepare(connection, trusted, owner,
+            ProfileCredentialRevision(authorization), routeRevision, runtimeIdentity);
+        var config = store.ReadEffectiveConfiguration(revision);
+        _fs.WriteAllTextAtomic(Path.Combine(home, "config.toml"), config);
+        return (revision, CodexProfileConfiguration.ReadModelSettings(config), trusted, store);
+    }
+
+    private async Task BindManagedChatGptAsync(CodexProfileRevision revision, ICodexAppServerRequests worker,
+        CancellationToken cancellationToken)
+    {
+        var blob = _vault.LoadBlob(revision.CredentialReference);
+        try
+        {
+            var accountId = AuthJsonReader.TryRead(blob)?.AccountId;
+            if (ProfileCredentialRevision(Fingerprint.Compute(blob)) != revision.CredentialRevision ||
+                string.IsNullOrWhiteSpace(accountId))
+            {
+                throw new UnauthorizedAccessException("The bound ChatGPT credential is unavailable or has changed.");
+            }
+
+            await CodexNativeChatGptAccount.BindAsync(worker, blob, accountId, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(blob);
+        }
+    }
+
+    private CodexProfileRevision PrepareCurrentRevision(CodexProfileFiles files, CodexProfileRevisionStore store,
+        CodexProfileRevision initial, CodexIsolatedConfig startup, string? launchModel, CodexManagedDesktopBackend? backend)
+    {
+        if (backend?.IsBoundAuthorizationRejected == true)
+            throw new UnauthorizedAccessException("The bound ChatGPT authorization needs renewal.");
+
+        var trusted = startup;
+        string authorization;
+        if (startup.Provider is null)
+        {
+            if (_accountRegistry.Find(files.ProfileId) is null || !_vault.Exists(files.ProfileId))
+            {
+                throw new UnauthorizedAccessException("The bound ChatGPT credential is unavailable.");
+            }
+
+            var blob = _vault.LoadBlob(files.ProfileId);
+            try { authorization = Fingerprint.Compute(blob); }
+            finally { CryptographicOperations.ZeroMemory(blob); }
+        }
+        else
+        {
+            var provider = _providerStore.GetById(files.ProfileId);
+            if (provider is null || provider.Status != ApiProviderProfileStatus.Active ||
+                (provider.EndpointId ?? provider.Id) != initial.CredentialReference ||
+                _apiKeyStore.GetApiKeyRevision(initial.CredentialReference) is not { Length: > 0 } keyRevision)
+            {
+                throw new UnauthorizedAccessException("The bound API credential is unavailable.");
+            }
+
+            authorization = keyRevision;
+            var policy = EffectiveToolPolicy.Resolve(provider);
+            var route = BuildProfileRoute(provider, policy, startup.Provider.CredentialCommand);
+            if (ProfileRouteRevision(route) != initial.RouteRevision)
+            {
+                throw new UnauthorizedAccessException("The account or API route changed.");
+            }
+
+            var selected = string.IsNullOrWhiteSpace(launchModel) ? provider.GetEffectiveSelectedModel() : launchModel;
+            var inventory = provider.ModelInventory?.Models.FirstOrDefault(item => item.Slug == selected);
+            var catalog = _catalogService.FindPublishedProfileModelCatalog(provider, policy)
+                ?? throw new InvalidDataException("The model catalog has no published revision for this connection.");
+            trusted = startup with
+            {
+                Model = selected,
+                Provider = route,
+                ModelOverrides = inventory?.UserOverrides ?? provider.ModelOverrides,
+                CatalogPath = catalog,
+                SelectedReasoningEffort = inventory?.UserReasoning?.DefaultEffort
+            };
+        }
+
+        var credential = ProfileCredentialRevision(authorization);
+        if (credential != initial.CredentialRevision)
+        {
+            throw new UnauthorizedAccessException("The bound Codex credential changed.");
+        }
+
+        return store.Prepare(files, trusted, initial.CredentialReference, credential, initial.RouteRevision, initial.RuntimeIdentity);
+    }
+
+    private static string ProfileCredentialRevision(string authorization) =>
+        CodexProfileRevisionStore.Hash(Encoding.UTF8.GetBytes(authorization));
+
+    private static CodexIsolatedProviderRoute BuildProfileRoute(ApiProviderProfile provider, EffectiveToolPolicy? toolPolicy,
+        CodexCredentialCommand? command)
+    {
+        var transport = provider.TransportOverrides;
+        return new(provider.StableCodexProviderId, provider.DisplayName, provider.BaseUrl, provider.WireApi, string.Empty,
             toolPolicy?.AllowHostedWebSearch, toolPolicy?.AllowStandaloneWebSearch == true,
             transport?.RequestMaxRetries, transport?.StreamMaxRetries, transport?.StreamIdleTimeoutMs,
             transport?.WebSocketConnectTimeoutMs, transport?.SupportsWebSockets, transport?.SupportsStandaloneWebSearch,
             transport?.QueryParams, transport?.HttpHeaders, transport?.EnvHttpHeaders)
         {
-            CredentialCommand = credentialCommand,
+            CredentialCommand = command,
         };
-        var config = CodexIsolatedConfig.Render(new(model, route, modelOverrides, catalogPath, sharedSqliteHome));
-        _fs.WriteAllTextAtomic(Path.Combine(home, "config.toml"), config);
     }
+
+    private static string ProfileRouteRevision(CodexIsolatedProviderRoute? route) =>
+        CodexProfileRevisionStore.Hash(JsonSerializer.SerializeToUtf8Bytes(route is null ? null : route with { Name = string.Empty }));
+
+    private void OnProfileRevisionChanged(object? sender, EventArgs args) => PublishSessionsChanged();
 
     private string ResolveMainSqliteHome()
     {
@@ -1027,6 +1258,11 @@ public sealed class CodexLaunchService : ICodexLaunchService
         {
             throw new InvalidOperationException("Choose a valid runtime and ChatGPT account or API provider for the launch profile.");
         }
+
+        if (profile.UseManagedWorkspace && (profile.RuntimeKind != CodexLaunchRuntimeKind.Desktop || profile.ShareChatsWithMainCodex))
+        {
+            throw new InvalidOperationException("The managed workspace requires a Desktop launch with its own native storage.");
+        }
     }
 
     private static CodexLaunchSession ToSession(LaunchManifest manifest, string home, DateTimeOffset? observedStartFallback = null) => new(
@@ -1047,6 +1283,9 @@ public sealed class CodexLaunchService : ICodexLaunchService
         CredentialProfileId = manifest.CredentialProfileId,
         CredentialOwnerId = manifest.CredentialOwnerId,
         CredentialRevision = manifest.CredentialRevision,
+        ConfigurationRevision = manifest.ConfigurationRevision,
+        SourceConfigurationHash = manifest.SourceConfigurationHash,
+        ProfileRevisionState = manifest.UseManagedWorkspace ? CodexProfileRevisionState.RuntimeUnverified : null,
     };
 
     private CodexLaunchRuntimeKind ResolveRuntimeKind(LaunchManifest manifest, string home)
@@ -1091,15 +1330,23 @@ public sealed class CodexLaunchService : ICodexLaunchService
         public SemaphoreSlim CompletionGate { get; } = new(1, 1);
         public bool IsCompleted { get; set; }
         public bool WatcherAttached { get; set; }
+        public CodexProfileRevisionCoordinator? Revisions { get; set; }
+        public CodexManagedDesktopBackend? Backend { get; set; }
+        public CodexProfileRevisionWatcher? RevisionWatcher { get; set; }
+        public CancellationTokenSource? ProfileFolderCancellation { get; set; }
+        public Task? ProfileFolderTask { get; set; }
     }
 
     private sealed class LaunchManifest : CodexManagedLaunchRecord
     {
         public Guid LaunchProfileId { get; set; }
+        public bool UseManagedWorkspace { get; set; }
         public CodexLaunchTargetKind TargetKind { get; set; }
         public Guid CredentialProfileId { get; set; }
         public Guid? CredentialOwnerId { get; set; }
         public string? CredentialRevision { get; set; }
+        public string? ConfigurationRevision { get; set; }
+        public string? SourceConfigurationHash { get; set; }
         public string ProfileName { get; set; } = string.Empty;
         public string CredentialName { get; set; } = string.Empty;
         public string? Model { get; set; }

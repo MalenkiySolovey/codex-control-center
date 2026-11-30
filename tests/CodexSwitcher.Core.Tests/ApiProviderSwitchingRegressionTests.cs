@@ -214,14 +214,17 @@ public sealed class ApiProviderSwitchingRegressionTests
             env.RuntimeVerifier.LastExpectedModels.OrderBy(model => model, StringComparer.Ordinal),
             model => Assert.Equal("model-a", model),
             model => Assert.Equal("model-b", model),
-            model => Assert.Equal("model-b:free", model),
-            model => Assert.Equal("model-stale", model));
+            model => Assert.Equal("model-b:free", model));
         Assert.True(env.RuntimeVerifier.VerificationCalls > verificationCountBeforeSelection);
         Assert.Contains("model = \"model-b:free\"", env.Fs.ReadAllText(env.Paths.Codex.ConfigTomlPath), StringComparison.Ordinal);
         var activeRouting = env.RoutingStore.ReadRoutingState(env.Paths.Codex.ConfigTomlPath);
         Assert.Equal(profile.StableCodexProviderId, activeRouting.ModelProvider);
         Assert.Equal("model-b:free", activeRouting.Model);
         Assert.False(string.IsNullOrWhiteSpace(activeRouting.ModelCatalogJson));
+        using var catalog = JsonDocument.Parse(env.Fs.ReadAllText(activeRouting.ModelCatalogJson));
+        var stale = Assert.Single(catalog.RootElement.GetProperty("models").EnumerateArray(),
+            model => model.GetProperty("slug").GetString() == "model-stale");
+        Assert.Equal("hide", stale.GetProperty("visibility").GetString());
         Assert.True(File.Exists(activeRouting.ModelCatalogJson));
         Assert.Contains("model-b:free", File.ReadAllText(activeRouting.ModelCatalogJson!), StringComparison.Ordinal);
         var persisted = env.ApiStore.GetById(profile.Id)!;
@@ -680,13 +683,12 @@ public sealed class ApiProviderSwitchingRegressionTests
     }
 
     [Fact]
-    public void CatalogService_DefaultBundledModels_ValidModernSchema()
+    public void CatalogService_UnknownModel_LeavesUnsupportedReasoningUnspecified()
     {
         using var temp = new TempDir();
         var paths = new AppPaths(temp.Root);
         var service = new CodexModelCatalogService(new PhysicalFileSystem(), paths);
 
-        // Force fallback catalog generation
         var catalogPath = service.EnsureModelCatalog("unknown-fallback-model", 500000);
         Assert.NotNull(catalogPath);
         Assert.True(File.Exists(catalogPath));
@@ -706,13 +708,8 @@ public sealed class ApiProviderSwitchingRegressionTests
 
             Assert.True(m.TryGetProperty("supported_reasoning_levels", out var reasoningLevels));
             Assert.Equal(JsonValueKind.Array, reasoningLevels.ValueKind);
-            Assert.True(reasoningLevels.GetArrayLength() > 0);
-
-            foreach (var lvl in reasoningLevels.EnumerateArray())
-            {
-                Assert.True(lvl.TryGetProperty("effort", out _));
-                Assert.True(lvl.TryGetProperty("description", out _));
-            }
+            Assert.Empty(reasoningLevels.EnumerateArray());
+            Assert.False(m.TryGetProperty("default_reasoning_level", out _));
         }
     }
 

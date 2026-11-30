@@ -1,4 +1,5 @@
 using Codex.RuntimeKit.Lifecycle;
+using Codex.RuntimeKit.Configuration;
 namespace CodexSwitcher.Core.Settings.Models;
 
 /// <summary>Credential source used by an isolated Codex launch.</summary>
@@ -31,6 +32,7 @@ public sealed class CodexLaunchProfile
     public CodexLaunchRuntimeKind RuntimeKind { get; set; }
     public Guid CredentialProfileId { get; set; }
     public string? Model { get; set; }
+    public bool UseManagedWorkspace { get; set; }
     /// <summary>
     /// Shares Codex conversation/session storage and SQLite state with the main Codex home.
     /// Credentials, provider configuration, and Desktop user data remain profile-scoped.
@@ -65,6 +67,10 @@ public sealed record CodexLaunchSession(
 
     /// <summary>Non-secret credential revision captured when this managed session started.</summary>
     public string? CredentialRevision { get; init; }
+    public string? ConfigurationRevision { get; init; }
+    public string? SourceConfigurationHash { get; init; }
+    public string? DesiredConfigurationRevision { get; init; }
+    public CodexProfileRevisionState? ProfileRevisionState { get; init; }
 
     public string RuntimeLabel => RuntimeKind == CodexLaunchRuntimeKind.Desktop
         ? "Codex Desktop · Experimental"

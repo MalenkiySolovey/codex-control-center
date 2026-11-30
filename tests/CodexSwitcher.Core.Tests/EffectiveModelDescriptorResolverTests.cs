@@ -20,6 +20,23 @@ public sealed class EffectiveModelDescriptorResolverTests
     private readonly PhysicalFileSystem _fs = new();
 
     [Fact]
+    public void BuildCatalogEntry_UnknownReasoningEffortsDoesNotAdvertiseSyntheticSupport()
+    {
+        var resolver = new EffectiveModelDescriptorResolver();
+        var profile = new ApiProviderProfile
+        {
+            Id = Guid.NewGuid(),
+            BaseUrl = "https://api.example.com/v1",
+            SelectedModel = "no-reasoning-metadata",
+        };
+        var model = new ApiProviderModelItem { Slug = profile.SelectedModel };
+        var entry = resolver.BuildCatalogEntry(resolver.ResolveDescriptor(model, profile));
+
+        Assert.Empty(Assert.IsAssignableFrom<System.Collections.IEnumerable>(entry["supported_reasoning_levels"]));
+        Assert.False(entry.ContainsKey("default_reasoning_level"));
+    }
+
+    [Fact]
     public void ResolveDescriptor_ModelflareGrok46_OmitsUnsupportedTools()
     {
         var resolver = new EffectiveModelDescriptorResolver();
@@ -47,7 +64,7 @@ public sealed class EffectiveModelDescriptorResolverTests
 
         Assert.False(catalogEntry.ContainsKey("apply_patch_tool_type"), "Catalog entry must NOT advertise apply_patch_tool_type: freeform.");
         Assert.Equal(false, catalogEntry["supports_search_tool"]);
-        Assert.Equal("none", catalogEntry["web_search_tool_type"]);
+        Assert.False(catalogEntry.ContainsKey("web_search_tool_type"));
     }
 
     [Fact]
@@ -107,6 +124,7 @@ public sealed class EffectiveModelDescriptorResolverTests
         var descriptor = resolver.ResolveDescriptor(modelItem, profile, isSelectedModel: true);
 
         Assert.Equal(400_000, descriptor.ContextWindow);
+        Assert.Null(descriptor.MaxContextWindow);
         Assert.Equal(CodexReasoningEffort.High, descriptor.ReasoningEffort);
         Assert.Equal(CodexVerbosity.High, descriptor.Verbosity);
 

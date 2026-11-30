@@ -343,8 +343,8 @@ public sealed class ProviderInspectionServiceTests
         Assert.Equal(SyntheticSecretKey, inspector.LastInspectedApiKey);
         Assert.Equal("https://models.example.test/v1", inspector.LastInspectedBaseUrl);
         Assert.Equal(2, snapshot.Models.Count);
-        Assert.True(cache.TryGetModels(profileId, "primary", 1, out var cached));
-        Assert.Equal(snapshot.Models, cached);
+        Assert.Equal(profile.GetModelObservationScope(secretStore.GetApiKeyRevision(endpointId)), snapshot.ModelObservationScope);
+        Assert.False(cache.TryGetModels(profileId, "primary", 1, out _));
     }
 
     [Fact]

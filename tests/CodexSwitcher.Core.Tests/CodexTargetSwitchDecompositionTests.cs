@@ -333,7 +333,7 @@ public sealed class CodexTargetSwitchDecompositionTests
         using var doc = JsonDocument.Parse(catalogJson);
         var model = doc.RootElement.GetProperty("models")[0];
         Assert.Equal(500000L, model.GetProperty("context_window").GetInt64());
-        Assert.Equal(500000L, model.GetProperty("max_context_window").GetInt64());
+        Assert.False(model.TryGetProperty("max_context_window", out _));
     }
 
     [Fact]
@@ -394,7 +394,7 @@ public sealed class CodexTargetSwitchDecompositionTests
         var model = doc.RootElement.GetProperty("models")[0];
         Assert.Equal("grok-4.20", model.GetProperty("slug").GetString());
         Assert.Equal(1000000L, model.GetProperty("context_window").GetInt64());
-        Assert.Equal(1000000L, model.GetProperty("max_context_window").GetInt64());
+        Assert.False(model.TryGetProperty("max_context_window", out _));
     }
 
     [Fact]

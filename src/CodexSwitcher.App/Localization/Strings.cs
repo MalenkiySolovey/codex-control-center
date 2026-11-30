@@ -184,10 +184,14 @@ public sealed class Strings
     public string LaunchProfileStopFailedTitle => S("Não foi possível parar o Codex", "Could not stop Codex");
     public string LaunchProfileSaveFailedTitle => S("Não foi possível salvar o perfil", "Could not save launch profile");
     public string LaunchProfileDeleteFailedTitle => S("Não foi possível remover o perfil", "Could not remove launch profile");
-    public string LaunchProfileDesktopWarning => S(
-        "Os perfis Desktop são experimentais. Duas janelas vazias já foram observadas, mas o login por conta, o isolamento da sessão e a recuperação ainda não foram verificados. Atualizações do Codex podem alterar esse comportamento.",
-        "Desktop profiles are experimental. Two empty windows have been observed, but per-account sign-in, session isolation, and recovery are not yet verified. Codex updates may change this behavior.");
+    public string LaunchProfileDesktopWarning => R(
+        "Управляемая рабочая область требует поддерживаемой версии Codex Desktop.",
+        "The managed workspace requires a supported Codex Desktop version.");
     public string LaunchProfileShareChatsLabel => S("Compartilhar conversas com o Codex principal", "Share chats with main Codex");
+    public string LaunchProfileManagedWorkspace => R("Управляемая рабочая область Codex", "Managed Codex workspace");
+    public string LaunchProfileManagedWorkspaceDescription => R(
+        "Использует общее хранилище управляемых чатов. Проверенные изменения профиля применяются между ходами.",
+        "Uses the shared managed chat store and applies validated profile changes between turns.");
     public string LaunchProfileShareChatsDescription => S(
         "Compartilha conversas ativas e arquivadas e o estado SQLite local do Codex com a pasta principal. Isso também pode compartilhar logs e memórias locais. Credenciais, configuração do provedor/modelo e dados do aplicativo Desktop continuam isolados. Perfis existentes com histórico próprio não são mesclados automaticamente.",
         "Shares active and archived conversations and Codex's local SQLite state with the main home. This may also share local logs and memories. Credentials, provider/model configuration, and Desktop app data remain isolated. Existing profile-local history is not merged automatically.");
@@ -519,6 +523,34 @@ public sealed class Strings
         "Feche esta janela e tente novamente. Sua sessão continua limpa e nada foi alterado.",
         "Close this window and try again. Your session stays clean and nothing was changed.");
     public string Close => S("Fechar", "Close");
+    public string ProfileConfigurationFiles => R("Файлы профиля Codex", "Codex profile files");
+    public string ProfileOpenConfig => R("Открыть config.toml", "Open config.toml");
+    public string ApiProfileActions(string name) => R($"Действия для {name}", $"Actions for {name}");
+    public string ProfileOpenFolder => R("Открыть папку профиля", "Open profile folder");
+    public string ProfileOpenCatalog => R("Открыть models.json", "Open models.json");
+    public string ProfileGeneratedCatalog => R("Каталог создаётся из списка моделей. Изменяйте его через редактор подключения.",
+        "Control Center generates this catalog from the model inventory. Make changes in the connection editor.");
+    public string ProfileFilesFailed => R("Не удалось открыть файл профиля. Проверьте путь и права доступа.",
+        "Could not open the profile file. Check its path and permissions.");
+    public string ProfileConfigWaiting => R("Ожидает применения в запущенной сессии.", "Waiting to apply in the running session.");
+    public string ProfileConfigInvalid => R("Изменения не прошли проверку. Действует предыдущая ревизия.", "Validation failed. The previous revision is active.");
+    public string ProfileConfigBindingChanged => R("Изменилась авторизация или маршрут этого подключения.", "The authorization or route for this connection changed.");
+    public string ProfileConfigRuntimeUnverified => R("Запущенный Codex не подтвердил применение ревизии.", "The running Codex has not verified the revision.");
+    public string ProfileConfigRequiresNewDesktopSession => R("Для применения ревизии нужен новый сеанс Codex Desktop.", "Applying the revision requires a new Codex Desktop session.");
+    public string ProfileConfigInactive => R("Файл используется при управляемом запуске Codex.", "Managed Codex launches use this file.");
+    public string ModelReasoningUltraWireEffort => R("Усилие API для нативного Ultra", "API effort used by native Ultra");
+    public string ProfileConfigStarted(string revision) => R($"Активная ревизия конфигурации {revision}.", $"Active configuration revision {revision}.");
+    public string ModelReasoningEdit => R("Усилия", "Reasoning");
+    public string ModelReasoningSupported => R("Поддерживаемые значения через запятую", "Supported values separated by commas");
+    public string ModelReasoningDefault => R("Усилие по умолчанию", "Default reasoning effort");
+    public string ModelReasoningApply => R("Сохранить для модели", "Save for this model");
+    public string ModelReasoningInvalid => R("Укажите допустимые усилия и выберите значение по умолчанию из списка.",
+        "Enter valid efforts and choose a default from that list.");
+    public string ModelReasoningUnknown => R("Поддержка усилий неизвестна.", "Reasoning support is unknown.");
+    public string ModelReasoningUser => R("Задано для этого подключения. Проверьте поддержку у поставщика.",
+        "Set for this connection. Verify support with its provider.");
+    public string ModelReasoningConflict => R("Усилие конфликтует со сведениями поставщика или требует подтверждённого режима Ultra.",
+        "An effort conflicts with provider evidence or requires a verified Ultra mode.");
     public string ImportAccounts => S("Importar", "Import");
     public string ImportAccountsTooltip => S("Importar contas exportadas (Codex Switchboard / Codex Switcher)", "Import exported accounts (Codex Switchboard / Codex Switcher)");
     public string ExportAll => S("Exportar todas", "Export all");

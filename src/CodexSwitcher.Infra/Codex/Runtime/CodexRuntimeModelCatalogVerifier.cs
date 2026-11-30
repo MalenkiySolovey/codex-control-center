@@ -1,5 +1,5 @@
+using Codex.RuntimeKit.AppServer;
 using Codex.RuntimeKit.Configuration;
-using System.Text.Json;
 using CodexSwitcher.Core.Routing.Contracts;
 using CodexSwitcher.Infra.Codex.Routing;
 using CodexSwitcher.Core.Settings.Models;
@@ -86,13 +86,9 @@ public sealed class CodexRuntimeModelCatalogVerifier : ICodexRuntimeModelCatalog
         try
         {
             await client.StartAsync(cancellationToken).ConfigureAwait(false);
-            var response = await client.RequestAsync(
-                "model/list",
-                new { includeHidden = true },
-                TimeSpan.FromSeconds(25),
+            var models = await CodexNativeModelView.ReadAsync(client, providerId: null, includeHidden: false,
                 cancellationToken).ConfigureAwait(false);
-
-            var observed = ExtractModelSlugs(response);
+            var observed = models.Where(model => !model.Hidden).Select(model => model.Model).ToHashSet(StringComparer.Ordinal);
             var missing = expectedEnabledModels
                 .Where(expected => !observed.Contains(expected, StringComparer.Ordinal))
                 .ToList();
@@ -122,53 +118,6 @@ public sealed class CodexRuntimeModelCatalogVerifier : ICodexRuntimeModelCatalog
         {
             return new CodexRuntimeModelCatalogVerification(false, [], Sanitize(ex.Message));
         }
-    }
-
-    private static HashSet<string> ExtractModelSlugs(JsonElement response)
-    {
-        var models = new HashSet<string>(StringComparer.Ordinal);
-        JsonElement modelArray = default;
-        if (response.ValueKind == JsonValueKind.Object &&
-            response.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array)
-        {
-            modelArray = data;
-        }
-        else if (response.ValueKind == JsonValueKind.Object &&
-                 response.TryGetProperty("models", out var catalogModels) && catalogModels.ValueKind == JsonValueKind.Array)
-        {
-            modelArray = catalogModels;
-        }
-        else if (response.ValueKind == JsonValueKind.Array)
-        {
-            modelArray = response;
-        }
-
-        if (modelArray.ValueKind != JsonValueKind.Array)
-        {
-            return models;
-        }
-
-        foreach (var model in modelArray.EnumerateArray())
-        {
-            if (model.ValueKind != JsonValueKind.Object)
-            {
-                continue;
-            }
-
-            var identifier = model.TryGetProperty("slug", out var slug) && slug.ValueKind == JsonValueKind.String
-                ? slug.GetString()
-                : model.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String
-                    ? id.GetString()
-                    : model.TryGetProperty("model", out var modelName) && modelName.ValueKind == JsonValueKind.String
-                        ? modelName.GetString()
-                        : null;
-            if (!string.IsNullOrWhiteSpace(identifier))
-            {
-                models.Add(identifier);
-            }
-        }
-
-        return models;
     }
 
     private static string Sanitize(string message) =>

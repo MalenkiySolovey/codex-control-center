@@ -865,6 +865,68 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
         };
         var inventoryRows = new Dictionary<string, (ListViewItem Item, CheckBox EnabledCheck, TextBlock NameText, TextBlock DetailsText, Button DefaultButton)>(StringComparer.Ordinal);
         ApiProviderAdvancedSettingsControlGroup? advancedSettings = null;
+        var reasoningTitle = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var effortList = new TextBox { Header = _loc.ModelReasoningSupported, MaxLength = 512 };
+        var effortDefault = new TextBox { Header = _loc.ModelReasoningDefault, MaxLength = 48 };
+        var ultraWireEffort = new TextBox { Header = _loc.ModelReasoningUltraWireEffort, MaxLength = 48 };
+        var effortNotice = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var saveEfforts = new Button { Content = _loc.ModelReasoningApply };
+        var reasoningEditor = new StackPanel { Spacing = 6, Visibility = Visibility.Collapsed };
+        reasoningEditor.Children.Add(reasoningTitle);
+        reasoningEditor.Children.Add(effortList);
+        reasoningEditor.Children.Add(effortDefault);
+        reasoningEditor.Children.Add(ultraWireEffort);
+        reasoningEditor.Children.Add(effortNotice);
+        reasoningEditor.Children.Add(saveEfforts);
+        string? reasoningEditorSlug = null;
+
+        void EditReasoning(string slug)
+        {
+            var entry = workingInventory.Models.FirstOrDefault(model => model.Slug == slug);
+            if (entry is null) return;
+            reasoningEditorSlug = slug;
+            var choice = entry.UserReasoning ?? entry.ObservedReasoning;
+            reasoningTitle.Text = entry.DisplayName ?? slug;
+            effortList.Text = choice is null ? string.Empty : string.Join(", ", choice.SupportedEfforts);
+            effortDefault.Text = choice?.DefaultEffort ?? string.Empty;
+            ultraWireEffort.Text = entry.NativeUltraReasoning?.WireEffort ?? string.Empty;
+            effortNotice.Text = choice?.Evidence.Source ?? _loc.ModelReasoningUnknown;
+            reasoningEditor.Visibility = Visibility.Visible;
+            reasoningEditor.StartBringIntoView();
+            effortList.Focus(FocusState.Programmatic);
+        }
+
+        saveEfforts.Click += (_, _) =>
+        {
+            var entry = workingInventory.Models.FirstOrDefault(model => model.Slug == reasoningEditorSlug);
+            if (entry is null) return;
+            var listed = effortList.Text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var requestedDefault = effortDefault.Text.Trim();
+            var choice = Llm.ProviderKit.Models.ModelReasoningCapabilities.FromObservation(listed, requestedDefault,
+                new(Llm.ProviderKit.Models.ModelCapabilityEvidenceState.Declared, "user", DateTimeOffset.UtcNow));
+            if ((listed.Length > 0 && choice is null) ||
+                (requestedDefault.Length > 0 && choice?.DefaultEffort is null))
+            {
+                effortNotice.Text = _loc.ModelReasoningInvalid;
+                return;
+            }
+
+            var listsUltra = choice?.SupportedEfforts.Contains("ultra", StringComparer.Ordinal) == true;
+            var wireEffort = ultraWireEffort.Text.Trim();
+            if (listsUltra && (wireEffort is "ultra" or "persistent" ||
+                    choice?.SupportedEfforts.Contains(wireEffort, StringComparer.Ordinal) != true) ||
+                entry.ObservedReasoning is { } observed && choice is not null && choice.SupportedEfforts.Any(effort =>
+                    effort != "ultra" && !observed.SupportedEfforts.Contains(effort, StringComparer.Ordinal)))
+            {
+                effortNotice.Text = _loc.ModelReasoningConflict;
+                return;
+            }
+
+            entry.UserReasoning = choice;
+            entry.NativeUltraReasoning = listsUltra ? new(entry.NativeUltraReasoning?.MultiAgentVersion ?? "v2", wireEffort) : null;
+            reasoningEditor.Visibility = Visibility.Collapsed;
+            RenderInventory();
+        };
 
         List<ApiProviderModelItem> GetFilteredModels()
         {
@@ -953,8 +1015,13 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
                 RenderInventory();
                 advancedSettings?.UpdateModelContextHint(GetSelectedModelString());
             };
-            Grid.SetColumn(setDefault, 2);
-            row.Children.Add(setDefault);
+            var editReasoning = new Button { Content = _loc.ModelReasoningEdit, VerticalAlignment = VerticalAlignment.Center };
+            editReasoning.Click += (_, _) => EditReasoning(slug);
+            var commands = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+            commands.Children.Add(editReasoning);
+            commands.Children.Add(setDefault);
+            Grid.SetColumn(commands, 2);
+            row.Children.Add(commands);
 
             var item = new ListViewItem
             {
@@ -1001,10 +1068,19 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
                 controls.EnabledCheck.IsChecked = entry.Enabled;
                 controls.NameText.Text = entry.DisplayName ?? entry.Slug;
                 controls.DetailsText.Text = $"{entry.Slug} · {entry.DiscoverySource} · {entry.Availability}";
+                var reasoning = entry.UserReasoning ?? entry.ObservedReasoning;
+                controls.DetailsText.Text += reasoning is null
+                    ? $"\n{_loc.ModelReasoningUnknown}"
+                    : $"\n{string.Join(", ", reasoning.SupportedEfforts)} · {reasoning.DefaultEffort ?? "—"} · " +
+                        (entry.UserReasoning is null ? reasoning.Evidence.Source : _loc.ModelReasoningUser);
                 var isSelected = string.Equals(entry.Slug, workingInventory.SelectedModel, StringComparison.Ordinal);
                 controls.DefaultButton.Content = isSelected ? "Default" : "Set default";
                 controls.DefaultButton.IsEnabled = entry.Enabled && !isSelected;
             }
+
+            var current = workingInventory.Models.FirstOrDefault(model => model.Slug == selectedModel);
+            advancedSettings?.SetModelReasoningChoices(current?.UserReasoning?.SupportedEfforts ??
+                current?.ObservedReasoning?.SupportedEfforts ?? []);
         }
 
         inventoryFilterBox.TextChanged += (_, _) => RenderInventory();
@@ -1091,6 +1167,7 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
         inventoryPanel.Children.Add(inventoryCountText);
         inventoryPanel.Children.Add(defaultValidationBar);
         inventoryPanel.Children.Add(inventoryList);
+        inventoryPanel.Children.Add(reasoningEditor);
         var inventoryExpander = new Expander
         {
             Header = _loc.ManageModels,
@@ -1361,6 +1438,7 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
         panel.Children.Add(inventoryExpander);
 
         advancedSettings = new ApiProviderAdvancedSettingsControlGroup(profile.ModelOverrides, profile.TransportOverrides, _loc, _metadataResolver);
+        RenderInventory();
         advancedSettings.AttachTo(panel);
         advancedSettings.UpdateModelContextHint(GetSelectedModelString());
 
@@ -1885,6 +1963,7 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
         if (!string.Equals(left.SelectedModel, right.SelectedModel, StringComparison.Ordinal) ||
             left.DiscoveryStatus != right.DiscoveryStatus ||
             left.LastDiscoveryAt != right.LastDiscoveryAt ||
+            left.ObservationScope != right.ObservationScope ||
             left.Models.Count != right.Models.Count)
         {
             return false;
@@ -1905,6 +1984,9 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
                 model.ContextWindow != matching.ContextWindow ||
                 !string.Equals(model.ContextEvidence, matching.ContextEvidence, StringComparison.Ordinal) ||
                 model.Capabilities != matching.Capabilities ||
+                model.NativeUltraReasoning != matching.NativeUltraReasoning ||
+                !ReasoningEquivalent(model.ObservedReasoning, matching.ObservedReasoning) ||
+                !ReasoningEquivalent(model.UserReasoning, matching.UserReasoning) ||
                 !ModelOverridesEquivalent(model.UserOverrides, matching.UserOverrides))
             {
                 return false;
@@ -1987,6 +2069,11 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
             {
                 latestModel.DiscoverySource = localModel.DiscoverySource;
             }
+
+            if (!ReasoningEquivalent(localModel.UserReasoning, baselineModel.UserReasoning))
+            {
+                latestModel.UserReasoning = localModel.UserReasoning;
+            }
         }
 
         if (!string.Equals(local.SelectedModel, baseline.SelectedModel, StringComparison.Ordinal))
@@ -2009,6 +2096,7 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
             SelectedModel = source.SelectedModel,
             DiscoveryStatus = source.DiscoveryStatus,
             LastDiscoveryAt = source.LastDiscoveryAt,
+            ObservationScope = source.ObservationScope,
             Models = source.Models.Select(CloneInventoryModel).ToList(),
         };
     }
@@ -2024,6 +2112,9 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
         ContextWindow = entry.ContextWindow,
         ContextEvidence = entry.ContextEvidence,
         Capabilities = entry.Capabilities,
+        ObservedReasoning = entry.ObservedReasoning,
+        UserReasoning = entry.UserReasoning,
+        NativeUltraReasoning = entry.NativeUltraReasoning,
         UserOverrides = entry.UserOverrides is null
             ? null
             : new CodexModelOverrides
@@ -2038,10 +2129,16 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
             },
     };
 
+    private static bool ReasoningEquivalent(Llm.ProviderKit.Models.ModelReasoningCapabilities? left,
+        Llm.ProviderKit.Models.ModelReasoningCapabilities? right) =>
+        left is null ? right is null : right is not null && left.DefaultEffort == right.DefaultEffort &&
+            left.Evidence == right.Evidence && left.SupportedEfforts.SequenceEqual(right.SupportedEfforts);
+
     private sealed class ApiProviderAdvancedSettingsControlGroup
     {
         private readonly CodexSwitcher.Core.Providers.Contracts.ICodexModelMetadataResolver _metadataResolver;
         private string? _currentModelSlug;
+        private CodexReasoningEffort[] _availableEfforts = [];
 
         public ComboBox ContextPresetCombo { get; }
         public TextBox CustomContextBox { get; }
@@ -2165,14 +2262,9 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
                 Header = "Reasoning Effort",
                 HorizontalAlignment = HorizontalAlignment.Stretch,
             };
-            ReasoningEffortCombo.Items.Add(new ComboBoxItem { Content = "Default", Tag = CodexReasoningEffort.Default });
-            ReasoningEffortCombo.Items.Add(new ComboBoxItem { Content = "None", Tag = CodexReasoningEffort.None });
-            ReasoningEffortCombo.Items.Add(new ComboBoxItem { Content = "Minimal", Tag = CodexReasoningEffort.Minimal });
-            ReasoningEffortCombo.Items.Add(new ComboBoxItem { Content = "Low", Tag = CodexReasoningEffort.Low });
-            ReasoningEffortCombo.Items.Add(new ComboBoxItem { Content = "Medium", Tag = CodexReasoningEffort.Medium });
-            ReasoningEffortCombo.Items.Add(new ComboBoxItem { Content = "High", Tag = CodexReasoningEffort.High });
-            ReasoningEffortCombo.Items.Add(new ComboBoxItem { Content = "XHigh", Tag = CodexReasoningEffort.XHigh });
-            ReasoningEffortCombo.SelectedIndex = (int)(initialModel?.ReasoningEffort ?? CodexReasoningEffort.Default);
+            var initialEffort = initialModel?.ReasoningEffort ?? CodexReasoningEffort.Default;
+            SetModelReasoningChoices(initialEffort.ToNativeName() is { } value ? [value] : []);
+            ReasoningEffortCombo.SelectedIndex = initialEffort == CodexReasoningEffort.Default ? 0 : 1;
 
             // Reasoning Summary
             ReasoningSummaryCombo = new ComboBox
@@ -2310,6 +2402,32 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
             };
         }
 
+        public void SetModelReasoningChoices(IReadOnlyList<string> supported)
+        {
+            var requested = GetSelectedEffort();
+            var available = Enum.GetValues<CodexReasoningEffort>()
+                .Where(value => value != CodexReasoningEffort.Default && supported.Contains(value.ToNativeName()!, StringComparer.Ordinal))
+                .ToArray();
+            if (ReasoningEffortCombo.Items.Count != 0 && available.SequenceEqual(_availableEfforts))
+            {
+                return;
+            }
+
+            _availableEfforts = available;
+            ReasoningEffortCombo.Items.Clear();
+            ReasoningEffortCombo.Items.Add(new ComboBoxItem { Content = "Default", Tag = CodexReasoningEffort.Default });
+            foreach (var effort in available)
+            {
+                ReasoningEffortCombo.Items.Add(new ComboBoxItem { Content = effort.ToNativeName(), Tag = effort });
+            }
+
+            ReasoningEffortCombo.SelectedIndex = Array.IndexOf(available, requested) + 1;
+        }
+
+        private CodexReasoningEffort GetSelectedEffort() =>
+            ReasoningEffortCombo.SelectedItem is ComboBoxItem { Tag: CodexReasoningEffort effort }
+                ? effort : CodexReasoningEffort.Default;
+
         public void UpdateModelContextHint(string? modelSlug)
         {
             _currentModelSlug = modelSlug;
@@ -2397,7 +2515,7 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
             }
 
             var compactScope = (CompactLimitScope)(CompactScopeCombo.SelectedIndex >= 0 ? CompactScopeCombo.SelectedIndex : 0);
-            var reasoningEffort = (CodexReasoningEffort)(ReasoningEffortCombo.SelectedIndex >= 0 ? ReasoningEffortCombo.SelectedIndex : 0);
+            var reasoningEffort = GetSelectedEffort();
             var reasoningSummary = (CodexReasoningSummary)(ReasoningSummaryCombo.SelectedIndex >= 0 ? ReasoningSummaryCombo.SelectedIndex : 0);
             var verbosity = (CodexVerbosity)(VerbosityCombo.SelectedIndex >= 0 ? VerbosityCombo.SelectedIndex : 0);
 
