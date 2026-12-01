@@ -231,13 +231,13 @@ public sealed class AccountNicknameMutationServiceTests
     public async Task ConcurrentLocalGenerationChangeIsCompensatedToLatestLocalNickname()
     {
         await using var fixture = await Fixture.CreateAsync();
-        fixture.Client.AfterNextUpdate = () => fixture.Registry.MarkUsed(fixture.Profile.Id);
+        fixture.Client.AfterNextUpdate = () => fixture.Registry.SetMultiplexerEnabled(fixture.Profile.Id, false);
 
         var result = await fixture.Service.RenameAsync(fixture.Profile.Id, "Concurrent request");
 
         Assert.Equal(AccountNicknameMutationOutcome.FailedCompensated, result.Outcome);
         Assert.Equal("Synthetic original", fixture.Registry.Find(fixture.Profile.Id)!.Nickname);
-        Assert.True(fixture.Registry.Find(fixture.Profile.Id)!.MarkedUsedAt.HasValue);
+        Assert.False(fixture.Registry.Find(fixture.Profile.Id)!.MultiplexerEnabled);
         Assert.Equal("Synthetic original", (await fixture.Client.GetAccountAsync(fixture.Profile.Id.ToString("D"), CancellationToken.None)).Account.DisplayName);
         Assert.Equal(2, fixture.Client.UpdateMetadataCount);
     }

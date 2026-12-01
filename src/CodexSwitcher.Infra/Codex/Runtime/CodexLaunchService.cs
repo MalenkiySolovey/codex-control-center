@@ -32,7 +32,7 @@ namespace CodexSwitcher.Infra.Codex.Runtime;
 /// the managed workspace. ChatGPT sessions keep the account operation lock for their lifetime.
 /// The standalone launch recovers native credential refreshes before removing its private auth file.
 /// </summary>
-public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexManagedDefaultSelection
+public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexManagedDefaultSelection, ICodexManagedThreadReplacement
 {
     private const string ApiKeyEnvironmentVariable = "CODEX_SWITCHBOARD_API_KEY";
     internal const string ManifestFileName = ".switchboard-launch.json";
@@ -132,6 +132,8 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         _processRegistry = processRegistry ?? throw new ArgumentNullException(nameof(processRegistry));
 
         RecoverPreviousSessions();
+        _accountRegistry.SnapshotChanged += OnMultiplexerProfilesChanged;
+        if (_providerStore is IApiProviderProfileChanges changes) changes.ProfilesChanged += OnMultiplexerProfilesChanged;
     }
 
     public IReadOnlyList<CodexLaunchSession> GetRunningSessions()
@@ -163,9 +165,10 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         {
             return _launchingChatGptProfileIds.Contains(profileId) ||
                 _sessions.Values.Any(session =>
-                    (session.Manifest.TargetKind == CodexLaunchTargetKind.ChatGptAccount &&
+                    (!session.Manifest.UseMultipleProviders && session.Manifest.TargetKind == CodexLaunchTargetKind.ChatGptAccount &&
                     session.Manifest.CredentialProfileId == profileId) ||
-                    session.Backend?.Multiplexer?.ListProfiles().Contains(profileId) == true);
+                    session.Backend?.Multiplexer?.ReadAdmission().Profiles.GetValueOrDefault(profileId,
+                        CodexMultiplexerAvailability.Disabled) is CodexMultiplexerAvailability.Enabled or CodexMultiplexerAvailability.Draining);
         }
     }
 
@@ -184,14 +187,14 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                 throw new InvalidOperationException($"'{profile.Name}' is already running or launching.");
             }
 
-            if (profile.TargetKind == CodexLaunchTargetKind.ChatGptAccount &&
+            if (!profile.UseMultipleProviders && profile.TargetKind == CodexLaunchTargetKind.ChatGptAccount &&
                 IsChatGptProfileInUse(profile.CredentialProfileId))
             {
                 throw new InvalidOperationException("This ChatGPT account already has a managed Codex session running or launching.");
             }
 
             _launchingProfileIds.Add(profile.Id);
-            if (profile.TargetKind == CodexLaunchTargetKind.ChatGptAccount)
+            if (!profile.UseMultipleProviders && profile.TargetKind == CodexLaunchTargetKind.ChatGptAccount)
             {
                 _launchingChatGptProfileIds.Add(profile.CredentialProfileId);
             }
@@ -209,7 +212,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             lock (_sync)
             {
                 _launchingProfileIds.Remove(profile.Id);
-                if (profile.TargetKind == CodexLaunchTargetKind.ChatGptAccount)
+                if (!profile.UseMultipleProviders && profile.TargetKind == CodexLaunchTargetKind.ChatGptAccount)
                 {
                     _launchingChatGptProfileIds.Remove(profile.CredentialProfileId);
                 }
@@ -231,9 +234,9 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                 throw new InvalidOperationException($"'{profile.Name}' is already running.");
             }
 
-            if (profile.TargetKind == CodexLaunchTargetKind.ChatGptAccount &&
+            if (!profile.UseMultipleProviders && profile.TargetKind == CodexLaunchTargetKind.ChatGptAccount &&
                 _sessions.Values.Any(session =>
-                    session.Manifest.TargetKind == CodexLaunchTargetKind.ChatGptAccount &&
+                    !session.Manifest.UseMultipleProviders && session.Manifest.TargetKind == CodexLaunchTargetKind.ChatGptAccount &&
                     session.Manifest.CredentialProfileId == profile.CredentialProfileId))
             {
                 throw new InvalidOperationException("This ChatGPT account already has a managed Codex session running.");
@@ -294,9 +297,16 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         Guid? credentialOwnerId = null;
         string? credentialRevision = null;
         LaunchManifest? manifest = null;
+        MultiplexerContext? multiplexerContext = null;
         try
         {
-            if (profile.TargetKind == CodexLaunchTargetKind.ChatGptAccount)
+            if (profile.UseMultipleProviders)
+            {
+                credentialName = profile.TargetKind == CodexLaunchTargetKind.ChatGptAccount
+                    ? _accountRegistry.Find(profile.CredentialProfileId)?.DisplayName ?? profile.Name
+                    : _providerStore.GetById(profile.CredentialProfileId)?.DisplayName ?? profile.Name;
+            }
+            else if (profile.TargetKind == CodexLaunchTargetKind.ChatGptAccount)
             {
                 profileLock = await _coordinator.LockAsync(profile.CredentialProfileId, cancellationToken).ConfigureAwait(false);
                 var account = _accountRegistry.Find(profile.CredentialProfileId)
@@ -414,11 +424,13 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                 _sharedStorage.Remove(home);
             }
 
-            var connection = _paths.GetCodexProfileFiles(profile.CredentialProfileId, api: provider is not null);
-            var revision = WriteHomeConfiguration(connection, provider, model, modelOverrides, catalogPath, toolPolicy, home,
-                sharedSqliteHome, credentialCommand, credentialOwnerId ?? profile.CredentialProfileId,
-                credentialRevision ?? initialFingerprint!, executable, desktopInstallation?.Version);
-            model = revision.Settings.Model;
+            var connection = _paths.GetCodexProfileFiles(profile.CredentialProfileId,
+                api: profile.TargetKind == CodexLaunchTargetKind.ApiProvider);
+            var revision = profile.UseMultipleProviders ? default :
+                WriteHomeConfiguration(connection, provider, model, modelOverrides, catalogPath, toolPolicy, home,
+                    sharedSqliteHome, credentialCommand, credentialOwnerId ?? profile.CredentialProfileId,
+                    credentialRevision ?? initialFingerprint!, executable, desktopInstallation?.Version);
+            model = revision.Settings?.Model;
             if (profile.UseManagedWorkspace)
             {
                 var workspace = new CodexManagedWorkspace(_paths.ManagedWorkspaceDir);
@@ -428,10 +440,17 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                 var observer = new CodexAppServerProcessLifecycleObserverAdapter(_processRegistry);
                 if (profile.UseMultipleProviders)
                 {
-                    var connections = await PrepareMultiplexerProfilesAsync(connection, revision.Revision, revision.Configuration,
-                        revision.Store, profile.Model, cancellationToken).ConfigureAwait(false);
-                    backend = await CodexManagedDesktopBackend.StartMultiplexerAsync(desktopInstallation!, workspace, revision.Store,
-                        connections, connection.ProfileId, workingDirectory, workerDirectory, observer, cancellationToken).ConfigureAwait(false);
+                    var store = new CodexProfileRevisionStore(_paths.ManagedProfileRevisionsDir, _paths.CatalogsDir, _fs);
+                    var desktopVersion = desktopInstallation!.Version;
+                    multiplexerContext = new(store, desktopVersion, ReadRuntimeIdentity(executable, desktopVersion),
+                        connection.ProfileId, profile.Model);
+                    var connections = ReadMultiplexerRegistrations(multiplexerContext);
+                    var selected = ReadMultiplexerDefault(connection.ProfileId, connections);
+                    _fs.WriteAllTextAtomic(Path.Combine(home, "config.toml"),
+                        CodexIsolatedConfig.Render(new CodexIsolatedConfig(null)));
+                    backend = await CodexManagedDesktopBackend.StartMultiplexerAsync(desktopInstallation, workspace, store,
+                        connections, selected, workingDirectory, workerDirectory, observer, cancellationToken).ConfigureAwait(false);
+                    if (selected is null) PersistMultiplexerDefault(null);
                 }
                 else backend = provider is null
                     ? await CodexManagedDesktopBackend.StartOfficialAsync(desktopInstallation!, workspace, revision.Store,
@@ -473,8 +492,8 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                 CredentialProfileId = profile.CredentialProfileId,
                 CredentialOwnerId = credentialOwnerId,
                 CredentialRevision = credentialRevision,
-                ConfigurationRevision = revision.Revision.RevisionId,
-                SourceConfigurationHash = revision.Revision.SourceHash,
+                ConfigurationRevision = revision.Revision?.RevisionId,
+                SourceConfigurationHash = revision.Revision?.SourceHash,
                 UseManagedWorkspace = profile.UseManagedWorkspace,
                 UseMultipleProviders = profile.UseMultipleProviders,
                 ProfileName = profile.Name.Trim(),
@@ -527,6 +546,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             var state = new SessionState(startedProcess, home, manifest, presentation, profileLock);
             createdState = state;
             state.Backend = backend;
+            state.MultiplexerContext = multiplexerContext;
             backend?.BindDesktop(startedProcess);
 
             _fs.WriteAllTextAtomic(GetManifestPath(home), manifest.Serialize());
@@ -536,11 +556,11 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             }
 
             profileLock = null;
-            if (backend?.Multiplexer is null)
+            if (revision.Revision is { } launchRevision)
             {
                 var launchModel = profile.Model;
-                state.Revisions = new CodexProfileRevisionCoordinator(revision.Revision,
-                    () => PrepareCurrentRevision(connection, revision.Store, revision.Revision, revision.Configuration, launchModel, backend),
+                state.Revisions = new CodexProfileRevisionCoordinator(launchRevision,
+                    () => PrepareCurrentRevision(connection, revision.Store, launchRevision, revision.Configuration, launchModel, backend),
                     backend is null ? null : backend.ApplyAsync);
                 state.Revisions.StatusChanged += OnProfileRevisionChanged;
                 state.RevisionWatcher = new CodexProfileRevisionWatcher(connection, state.Revisions.ObserveAsync);
@@ -551,11 +571,13 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                 }
                 state.RevisionWatcher.RequestRead();
             }
-            if (backend is not null && backend.Multiplexer is null && desktopInstallation is not null)
+            else OnMultiplexerProfilesChanged();
+            if (backend is not null && desktopInstallation is not null)
             {
                 state.ProfileFolderCancellation = new CancellationTokenSource();
-                state.ProfileFolderTask = AttachProfileFolderAsync(state, desktopInstallation, connection,
-                    state.ProfileFolderCancellation.Token);
+                state.ProfileFolderTask = backend.Multiplexer is { } multiplexer
+                    ? AttachManagedProfilesAsync(state, desktopInstallation, multiplexer, state.ProfileFolderCancellation.Token)
+                    : AttachProfileFolderAsync(state, desktopInstallation, connection, state.ProfileFolderCancellation.Token);
             }
 
             WatchProcess(state);
@@ -1082,11 +1104,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             SelectedReasoningEffort = provider?.ModelInventory?.Models.FirstOrDefault(item => item.Slug == model)?.UserReasoning?.DefaultEffort,
             DesktopVersion = desktopVersion,
         };
-        var runtime = desktopVersion is not null
-            ? Path.Combine(Path.GetDirectoryName(executable)!, "resources", "codex.exe")
-            : executable;
-        using var runtimeStream = File.OpenRead(runtime);
-        var runtimeIdentity = Convert.ToHexStringLower(SHA256.HashData(runtimeStream));
+        var runtimeIdentity = ReadRuntimeIdentity(executable, desktopVersion);
         var routeRevision = ProfileRouteRevision(route);
         var store = new CodexProfileRevisionStore(_paths.ManagedProfileRevisionsDir, _paths.CatalogsDir, _fs);
         connection.EnsureConfiguration();
@@ -1095,6 +1113,15 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         var config = store.ReadEffectiveConfiguration(revision);
         _fs.WriteAllTextAtomic(Path.Combine(home, "config.toml"), config);
         return (revision, CodexProfileConfiguration.ReadModelSettings(config), trusted, store);
+    }
+
+    private static string ReadRuntimeIdentity(string executable, Version? desktopVersion)
+    {
+        var runtime = desktopVersion is not null
+            ? Path.Combine(Path.GetDirectoryName(executable)!, "resources", "codex.exe")
+            : executable;
+        using var stream = File.OpenRead(runtime);
+        return Convert.ToHexStringLower(SHA256.HashData(stream));
     }
 
     private async Task BindManagedChatGptAsync(CodexProfileRevision revision, ICodexAppServerRequests worker,
@@ -1346,6 +1373,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         public bool WatcherAttached { get; set; }
         public CodexProfileRevisionCoordinator? Revisions { get; set; }
         public CodexManagedDesktopBackend? Backend { get; set; }
+        public MultiplexerContext? MultiplexerContext { get; set; }
         public CodexProfileRevisionWatcher? RevisionWatcher { get; set; }
         public CancellationTokenSource? ProfileFolderCancellation { get; set; }
         public Task? ProfileFolderTask { get; set; }

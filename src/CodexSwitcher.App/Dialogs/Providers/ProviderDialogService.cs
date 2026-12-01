@@ -1849,9 +1849,9 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
         {
             Title = _loc.ThreadPickerTitle,
             Content = panel,
-            PrimaryButtonText = _loc.ForkAndSwitch,
+            PrimaryButtonText = _loc.ThreadReplacementConfirm,
             CloseButtonText = _loc.Cancel,
-            DefaultButton = ContentDialogButton.Primary,
+            DefaultButton = ContentDialogButton.Close,
             XamlRoot = XamlRoot,
         };
 

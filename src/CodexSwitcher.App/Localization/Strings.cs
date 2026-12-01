@@ -103,17 +103,8 @@ public sealed class Strings
     public string OpenCodexSignInConfirmButton => S("Preparar login", "Prepare sign-in");
     public string TrayTooltip => AppName;
     public string TrayTooltipModeLabel => S("Informações no ícone da bandeja", "Tray icon tooltip");
-    public string CodexDesktopApiBalanceLabel => S("Показывать бюджет API в Codex Desktop", "Show API budget inside Codex Desktop");
-    public string CodexDesktopApiBalanceDescription => S(
-        "Выключено по умолчанию. Каждое управляемое API-окно получает баланс только своего активного маршрута и запущенного ключа. При переходе на ChatGPT индикатор снимается, штатные лимиты сохраняются; для другого API-профиля перезапустите окно с его ключом. Обновление баланса — раз в 30 секунд.",
-        "Off by default. Each managed API window shows only the balance for its active route and the key it was launched with. Switching to ChatGPT removes the indicator and keeps native limits; restart the window with another API profile's key to show that balance. Balance refreshes every 30 seconds.");
     private string R(string ru, string en) => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("ru", StringComparison.OrdinalIgnoreCase) ? ru : en;
-    public string CodexDesktopNativeApiBalanceLabel => R("Использовать штатный индикатор Codex для бюджета API", "Use Codex's native usage indicator for the API budget");
-    public string CodexDesktopNativeApiBalanceDescription => R(
-        "Индикатор подбирается автоматически из версии Codex, в которой запущен профиль API.",
-        "Selects the native indicator from the version of Codex running the API profile.");
     public string CodexDesktopBalanceStatusLabel => R("Состояние индикатора", "Indicator status");
-    public string CodexDesktopBalanceStatusOff => R("Выключено; индикатор отсоединён.", "Off; the indicator is detached.");
     public string CodexDesktopBalanceStatusInvalidProfile => R("Профиль запуска изменился; перезапустите его, чтобы применить актуальную привязку API.", "The launch profile changed; relaunch it to apply its current API binding.");
     public string CodexDesktopBalanceStatusAmbiguousProfile => R("Найдено несколько процессов для профиля; подключение остановлено.", "Multiple processes matched this profile; attachment was stopped.");
     public string CodexDesktopBalanceStatusProviderUnavailable => R("Профиль API недоступен или архивирован.", "The API provider profile is unavailable or archived.");
@@ -133,7 +124,7 @@ public sealed class Strings
     public string CodexDesktopBalanceStatusInstallFailed => R("Не удалось установить или обновить индикатор.", "The indicator could not be installed or updated.");
     public string CodexDesktopBalanceStatusPlacementFailed => R("Не удалось подтвердить положение индикатора рядом со штатным статусом.", "The indicator could not be verified beside the native status area.");
     public string CodexDesktopBalanceStatusInstalled => R("Индикатор подключён рядом со штатным статусом Codex.", "The indicator is attached beside Codex's native status area.");
-    public string CodexDesktopBalanceStatusNoApiSessions => R("Нет запущенных управляемых API-окон Codex Desktop. Запустите API-профиль в «Профилях запуска»; окна ChatGPT не изменяются.", "No managed API Codex Desktop windows are running. Start an API profile from Launch Profiles; ChatGPT windows remain unchanged.");
+    public string CodexDesktopBalanceStatusNoApiSessions => R("Ожидается управляемое окно Codex с несколькими подключениями.", "Waiting for a managed Codex window with multiple connections.");
     public string CodexDesktopBalanceStatusNoApiRoute => R("В управляемых окнах выбран ChatGPT или другой маршрут без баланса API. Штатные лимиты ChatGPT не изменяются.", "Managed windows currently use ChatGPT or another route without API balance data. Native ChatGPT limits remain unchanged.");
     public string CodexDesktopBalanceStatusWatching(int installed, int pending) => R(
         $"Индикатор подключён в {installed} API-окнах Codex; проверка раз в 30 секунд. Ожидают: {pending}.",
@@ -333,9 +324,10 @@ public sealed class Strings
     public string RefreshNow => S("Renovar agora", "Refresh now");
     public string Rename => S("Renomear", "Rename");
     public string Reauthenticate => S("Reautenticar...", "Reauthenticate...");
-    public string MarkNeedsReLogin => S("Marcar: precisa re-login", "Mark: needs re-login");
-    public string MarkUsed => S("Marcar como usado", "Mark as used");
-    public string UnmarkUsed => S("Desmarcar como usado", "Unmark as used");
+    public string MultiplexerAvailability => R("Доступен в Codex", "Available in Codex");
+    public string MultiplexerAvailabilityHint => R(
+        "Предлагать это подключение для новых задач в управляемом окне Codex.",
+        "Offer this connection for new work in the managed Codex window.");
     public string Remove => S("Remover", "Remove");
     public string MoreActions => S("Mais ações", "More actions");
 
@@ -743,10 +735,10 @@ public sealed class Strings
     public string ApiKeyRequired => S("Chave de API necessária", "API key required");
     public string SwitchToProvider => S("Alternar para provedor", "Switch to provider");
     public string SwitchToChatGpt => S("Alternar para ChatGPT", "Switch to ChatGPT");
-    public string ContinueOn => S("Continuar conversa…", "Continue chat…");
-    public string ContinueOnTooltip => S(
-        "Continua a conversa selecionada em uma nova thread usando o provedor de API ativo, preservando o histórico original.",
-        "Continues the selected conversation in a new thread using the active API provider, preserving original history.");
+    public string ContinueOn => R("Продолжить чат…", "Continue chat…");
+    public string ContinueOnTooltip => R(
+        "Выбрать существующий чат в управляемом окне Codex и сменить его подключение.",
+        "Select an existing chat in the managed Codex window and change its connection.");
     public string RotateKey => S("Substituir chave de API", "Replace API key");
     public string RemoveCredential => S("Remover credencial", "Remove credential");
     public string MoveUp => S("Mover para cima", "Move up");
@@ -814,11 +806,17 @@ public sealed class Strings
     public string InvertFilteredModelsTooltip => S("Inverte o estado dos modelos correspondentes ao filtro atual.", "Invert enabled state for models matching the current filter.");
     public string ExactModelSlugPlaceholder => S("Slug exato do modelo para adicionar manualmente", "Exact model slug to add manually");
     public string AddManualModel => S("Adicionar modelo manual", "Add manual model");
-    public string ThreadPickerTitle => S("Continuar conversa", "Continue conversation");
-    public string ThreadPickerSubtitle => S("Escolha uma conversa do Codex para bifurcar com segurança.", "Choose a Codex conversation to fork safely.");
+    public string ThreadPickerTitle => R("Подключение чата", "Chat connection");
+    public string ThreadPickerSubtitle => R(
+        "Смена подключения разрешает выбранному провайдеру получать контекст чата при последующих запросах.",
+        "Changing the connection allows the selected provider to receive this chat’s context on future requests.");
     public string SourceThread => S("Conversa de origem", "Source conversation");
     public string TargetProvider => S("Continuar em", "Continue on");
-    public string ForkAndSwitch => S("Continuar", "Continue");
+    public string ThreadReplacementConfirm => R("Сменить подключение", "Change connection");
+    public string ThreadReplacementNeedsManagedWindow => R("Откройте управляемое окно Codex с несколькими подключениями.", "Open a managed Codex window with multiple connections.");
+    public string ThreadReplacementTargetUnavailable => R("Включите подключение и выберите доступную модель.", "Enable the connection and select an available model.");
+    public string ThreadReplacementNoChats => R("Нет недавних чатов, готовых к смене подключения.", "No recent chats are ready for a connection change.");
+    public string ThreadReplacementComplete(string provider) => R($"Подключение чата сменено на {provider}.", $"This chat now uses {provider}.");
     public string CatalogVersionLabel => S("Versão do Catálogo", "Catalog Version");
     public string CatalogSourceLabel => S("Fonte do Catálogo", "Catalog Source");
     public string ReloadCatalog => S("Recarregar catálogo", "Reload catalog");
@@ -827,10 +825,6 @@ public sealed class Strings
     public string RemoveCredentialConfirmMessage => S(
         "A chave de API criptografada será removida deste computador. O registro do provedor e o histórico de conversas continuarão identificáveis como 'Chave de API necessária'. Você pode adicionar uma nova chave a qualquer momento.",
         "The encrypted API key will be removed from this computer. The provider entry and conversation history will remain identifiable as 'API key required'. You can attach a new key at any time.");
-    public string ForkSuccessTitle => S("Conversa bifurcada", "Conversation continued");
-    public string ForkSuccessMessage(string provider, string threadTitle) => S(
-        $"Conversa bifurcada com sucesso no {provider} ({threadTitle}). O roteamento do Codex foi atualizado.",
-        $"Conversation successfully continued on {provider} ({threadTitle}). Codex routing was updated.");
     public string ContextWindowLabel => S("Janela de contexto", "Context window");
     public string AutoCompactLabel => S("Limite de auto-compactação", "Auto-compact token limit");
     public string AdvancedSettingsLabel => S("Configurações avançadas (modelo e rede)", "Advanced model & transport settings");

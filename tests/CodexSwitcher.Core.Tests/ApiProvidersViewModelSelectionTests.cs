@@ -15,7 +15,6 @@ using CodexSwitcher.Core.Routing.Models;
 using CodexSwitcher.Core.Security.Secrets;
 using CodexSwitcher.Core.Settings.Models;
 using CodexSwitcher.Core.Tests.TestSupport;
-using CodexSwitcher.Core.Threads.Contracts;
 using CodexSwitcher.Core.Threads.Models;
 using CodexSwitcher.Core.Usage.Formatting;
 using CodexSwitcher.Infra.Accounts.Storage;
@@ -315,7 +314,6 @@ public sealed class ApiProvidersViewModelSelectionTests
             modelRefreshService ?? new NoopModelRefreshService(),
             apiKeyStore,
             switchService,
-            new NoopThreadHandoffService(),
             new FakeProviderCatalogService(),
             new ProviderModelCache(),
             accountRegistry,
@@ -488,21 +486,6 @@ public sealed class ApiProvidersViewModelSelectionTests
 
         public Task<TargetSwitchResult> SwitchApiRouteAsync(Guid apiProfileId, string routeId, string newBaseUrl, SwitchExecutionOptions options, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
-    }
-
-    private sealed class NoopThreadHandoffService : ICodexThreadHandoffService
-    {
-        public Task<IReadOnlyList<CodexThreadSummary>> ListThreadsAsync(int limit = 50, CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<CodexThreadSummary>>([]);
-
-        public Task<ThreadForkResult> ForkThreadAsync(string sourceThreadId, string targetModelProvider, string targetModel, string? newName = null, Guid? targetProfileId = null, string? targetCatalogPath = null, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-
-        public Task<ThreadForkResult> StartFreshThreadAsync(string targetModelProvider, string targetModel, string? cwd = null, string? name = null, Guid? targetProfileId = null, string? targetCatalogPath = null, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-
-        public Task<ThreadCompatibilityAssessment> AssessThreadCompatibilityAsync(string threadId, EffectiveToolPolicy targetPolicy, CancellationToken cancellationToken = default) =>
-            Task.FromResult(ThreadCompatibilityAssessment.Compatible(threadId));
     }
 
     private sealed class FakeProviderCatalogService : IProviderCatalogService

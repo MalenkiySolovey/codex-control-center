@@ -16,8 +16,6 @@ using CodexSwitcher.Core.Security.Totp;
 using CodexSwitcher.Core.Security.Verification;
 using CodexSwitcher.Core.Settings.Contracts;
 using CodexSwitcher.Core.Settings.Models;
-using CodexSwitcher.Core.Threads.Contracts;
-using CodexSwitcher.Core.Threads.Models;
 using CodexSwitcher.Core.Transfer.Contracts;
 using CodexSwitcher.Core.Transfer.Models;
 using CodexSwitcher.Core.Transfer.Services;
@@ -28,7 +26,6 @@ using CodexSwitcher.Core.Usage.Services;
 using CodexSwitcher.Infra.Accounts.Storage;
 using CodexSwitcher.Infra.Codex.Routing;
 using CodexSwitcher.Infra.Codex.Runtime;
-using CodexSwitcher.Infra.Codex.Threads;
 using CodexSwitcher.Infra.Codex.Usage;
 using CodexSwitcher.Infra.Common.Logging;
 using CodexSwitcher.Infra.Common.Paths;
@@ -75,7 +72,6 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
     private readonly IProviderInspectionService? _providerInspectionService;
     private readonly IApiKeySecretStore _secretStore;
     private readonly ICodexTargetSwitchService _targetSwitchService;
-    private readonly ICodexThreadHandoffService _threadHandoffService;
     private readonly IProviderCatalogService _catalogService;
     private readonly IProviderModelCache _modelCache;
     private readonly AccountRegistry _accountRegistry;
@@ -85,7 +81,6 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
     private readonly IAppNotificationService _notifications;
     private readonly IAppBusyService _busyService;
     private readonly IProviderCompatibilityProbeService? _probeService;
-    private readonly IProcessManager? _processManager;
     private readonly IUiDispatcher _dispatcher;
     private readonly CancellationTokenSource _cts = new();
 
@@ -121,7 +116,6 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
         IApiModelInventoryRefreshService modelRefreshService,
         IApiKeySecretStore secretStore,
         ICodexTargetSwitchService targetSwitchService,
-        ICodexThreadHandoffService threadHandoffService,
         IProviderCatalogService catalogService,
         IProviderModelCache modelCache,
         AccountRegistry accountRegistry,
@@ -132,7 +126,6 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
         IAppBusyService busyService,
         IAppLifetime? appLifetime = null,
         IProviderCompatibilityProbeService? probeService = null,
-        IProcessManager? processManager = null,
         IUiDispatcher? dispatcher = null,
         IProviderInspectionService? providerInspectionService = null,
         ICodexModelCatalogService? modelCatalogs = null,
@@ -144,7 +137,6 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
         _managedLaunches = managedLaunches;
         _secretStore = secretStore ?? throw new ArgumentNullException(nameof(secretStore));
         _targetSwitchService = targetSwitchService ?? throw new ArgumentNullException(nameof(targetSwitchService));
-        _threadHandoffService = threadHandoffService ?? throw new ArgumentNullException(nameof(threadHandoffService));
         _catalogService = catalogService ?? throw new ArgumentNullException(nameof(catalogService));
         _modelCache = modelCache ?? throw new ArgumentNullException(nameof(modelCache));
         _accountRegistry = accountRegistry ?? throw new ArgumentNullException(nameof(accountRegistry));
@@ -154,7 +146,6 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
         _notifications = notifications ?? throw new ArgumentNullException(nameof(notifications));
         _busyService = busyService ?? throw new ArgumentNullException(nameof(busyService));
         _probeService = probeService;
-        _processManager = processManager;
         _dispatcher = dispatcher ?? ImmediateUiDispatcher.Instance;
         _providerInspectionService = providerInspectionService;
         _modelRefreshService.RefreshStateChanged += OnRefreshStateChanged;
@@ -319,6 +310,18 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
     private void ShowInfo(string title, string message, InfoBarSeverity severity)
     {
         _notifications.Show(title, message, severity);
+    }
+
+    public void SetMultiplexerAvailability(ApiProviderItemViewModel item, bool enabled)
+    {
+        try
+        {
+            if (_apiProviderStore.SetMultiplexerEnabled(item.Id, enabled)) item.MultiplexerEnabled = enabled;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            ShowInfo(Loc.ErrorTitle, exception.Message, InfoBarSeverity.Error);
+        }
     }
 
     private async Task RunBusyAsync(string text, Func<Task> action)
@@ -699,169 +702,39 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
     public async Task ContinueOnAsync(ApiProviderItemViewModel? item)
     {
         if (item is null) return;
-
-        if (!item.HasSecret)
+        if (_managedLaunches is not ICodexManagedThreadReplacement replacement)
         {
-            ShowInfo(Loc.ErrorTitle, Loc.ApiKeyRequired, InfoBarSeverity.Warning);
+            ShowInfo(Loc.ThreadPickerTitle, Loc.ThreadReplacementNeedsManagedWindow, InfoBarSeverity.Informational);
             return;
         }
 
-        IReadOnlyList<CodexThreadSummary> threads;
         try
         {
-            threads = await _threadHandoffService.ListThreadsAsync(50, _cts.Token);
-        }
-        catch (OperationCanceledException) when (_cts.IsCancellationRequested)
-        {
-            return;
-        }
-        catch (Exception ex)
-        {
-            ShowInfo(Loc.ErrorTitle, $"Failed to retrieve threads: {ex.Message}", InfoBarSeverity.Error);
-            return;
-        }
-
-        if (threads.Count == 0)
-        {
-            ShowInfo(Loc.ThreadPickerTitle, "No recent conversations found in Codex to continue.", InfoBarSeverity.Informational);
-            return;
-        }
-
-        // Do not derive a continuation target from card state or source-thread
-        // metadata. Reload the destination profile from the authoritative
-        // store so an old card can never leak its previous :free/non-free
-        // model into a newly selected provider.
-        var targetProfile = _apiProviderStore.GetById(item.Id);
-        if (targetProfile is null || !TryGetEnabledSelectedModel(targetProfile, out var targetModel))
-        {
-            ShowInfo(Loc.ErrorTitle, "Select an enabled model before continuing a chat on this API profile.", InfoBarSeverity.Warning);
-            return;
-        }
-
-        var selected = await _ui.PromptContinueOnThreadAsync(threads, item.DisplayName, targetModel);
-        if (selected is null) return;
-
-        // Assess tool compatibility and RequiresFreshThread boundary
-        var toolPolicy = EffectiveToolPolicy.Resolve(item.Profile);
-        var assessment = await _threadHandoffService.AssessThreadCompatibilityAsync(selected.Id, toolPolicy, _cts.Token);
-
-        if (assessment.RequiresFreshThread)
-        {
-            var acceptFresh = await _ui.PromptFreshThreadChoiceAsync(
-                selected.Name ?? selected.Id,
-                assessment.IncompatibleFeatures,
-                item.DisplayName,
-                targetModel);
-
-            if (!acceptFresh)
+            if (_apiProviderStore.GetById(item.Id) is not { MultiplexerEnabled: true, Status: ApiProviderProfileStatus.Active } target ||
+                target.GetEffectiveSelectedModel() is not { Length: > 0 } model)
             {
+                ShowInfo(Loc.ThreadPickerTitle, Loc.ThreadReplacementTargetUnavailable, InfoBarSeverity.Warning);
                 return;
             }
 
-            await RunBusyAsync(Loc.ContinueOn, async () =>
+            var choices = await replacement.ListReplacementChoicesAsync(item.Id, _cts.Token);
+            if (choices.Threads.Count == 0)
             {
-                var switchOptions = SwitchExecutionOptions.From(_settings) with { ReopenDesktopAfterSwitch = false };
-                var switchResult = await _targetSwitchService.SwitchToApiProviderAsync(
-                    targetProfile.Id,
-                    switchOptions,
-                    _cts.Token);
+                ShowInfo(Loc.ThreadPickerTitle, Loc.ThreadReplacementNoChats, InfoBarSeverity.Informational);
+                return;
+            }
+            var selected = await _ui.PromptContinueOnThreadAsync(choices.Threads, target.DisplayName, model);
+            if (selected is null || !Guid.TryParse(selected.Id, out var thread)) return;
 
-                if (switchResult.Outcome != TargetSwitchOutcome.Success &&
-                    switchResult.Outcome != TargetSwitchOutcome.SuccessWithReopenWarning &&
-                    switchResult.Outcome != TargetSwitchOutcome.NoOp)
-                {
-                    ShowInfo(Loc.ErrorTitle, $"Routing switch failed: {switchResult.Message}. Thread start aborted.", InfoBarSeverity.Error);
-                    return;
-                }
-
-                var resolvedTarget = ResolveAuthoritativeTargetProfile(targetProfile.Id);
-                if (!TryGetVerifiedTargetModel(resolvedTarget, switchResult, out var exactTargetModel))
-                {
-                    ShowInfo(Loc.ErrorTitle, "The active Codex provider, selected model, catalog, or runtime model list no longer matches this destination profile. No fresh chat was created.", InfoBarSeverity.Warning);
-                    return;
-                }
-
-                var freshResult = await _threadHandoffService.StartFreshThreadAsync(
-                    resolvedTarget.StableCodexProviderId,
-                    exactTargetModel,
-                    selected.Cwd,
-                    selected.Name != null ? $"{selected.Name} (Fresh)" : null,
-                    targetProfileId: resolvedTarget.Id,
-                    targetCatalogPath: switchResult.DiagnosticTrace?.EffectiveModelCatalogJson,
-                    cancellationToken: _cts.Token);
-
-                var openedInDesktop = await LaunchAndOpenContinuationAsync(freshResult.ForkedThreadId);
-
-                ShowInfo(
-                    "Fresh Chat Created",
-                    $"Started fresh conversation on {item.DisplayName}.\nProvider: {freshResult.TargetModelProvider}\nModel: {freshResult.TargetModel}\nThread: {freshResult.ForkedThreadId}" +
-                    (openedInDesktop
-                        ? "\nOpened the exact continuation in Codex Desktop."
-                        : "\nContinuation is persisted, but Codex Desktop could not be opened to this thread automatically."),
-                    InfoBarSeverity.Success);
-            });
-
-            TargetStateChanged?.Invoke(this, EventArgs.Empty);
-            return;
+            await RunBusyAsync(Loc.ContinueOn, () =>
+                replacement.ReplaceThreadConnectionAsync(choices.SessionId, choices.AdmissionRevision, thread, item.Id, _cts.Token));
+            ShowInfo(Loc.ThreadPickerTitle, Loc.ThreadReplacementComplete(target.DisplayName), InfoBarSeverity.Success);
         }
-
-        // Match the title shown in the source picker when the app-server has
-        // no explicit name (its existing fallback is the thread ID).
-        var displayedSourceTitle = !string.IsNullOrWhiteSpace(selected.Name) ? selected.Name : selected.Id;
-        var continuationName = ThreadContinuationTitle.CreateCopyTitle(selected.Name, displayedSourceTitle);
-
-        await RunBusyAsync(Loc.ContinueOn, async () =>
+        catch (OperationCanceledException) when (_cts.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            // Routing switch transaction MUST happen before the fork transaction per ARCH-R6
-            var switchOptions = SwitchExecutionOptions.From(_settings) with { ReopenDesktopAfterSwitch = false };
-            var switchResult = await _targetSwitchService.SwitchToApiProviderAsync(
-                targetProfile.Id,
-                switchOptions,
-                _cts.Token);
-
-            if (switchResult.Outcome != TargetSwitchOutcome.Success &&
-                switchResult.Outcome != TargetSwitchOutcome.SuccessWithReopenWarning &&
-                switchResult.Outcome != TargetSwitchOutcome.NoOp)
-            {
-                ShowInfo(Loc.ErrorTitle, $"Routing switch failed: {switchResult.Message}. Fork aborted.", InfoBarSeverity.Error);
-                return;
-            }
-
-            var resolvedTarget = ResolveAuthoritativeTargetProfile(targetProfile.Id);
-            if (!TryGetVerifiedTargetModel(resolvedTarget, switchResult, out var exactTargetModel))
-            {
-                ShowInfo(Loc.ErrorTitle, "The active Codex provider, selected model, catalog, or runtime model list no longer matches this destination profile. No continuation was created.", InfoBarSeverity.Warning);
-                return;
-            }
-
-            var forkResult = await _threadHandoffService.ForkThreadAsync(
-                selected.Id,
-                    resolvedTarget.StableCodexProviderId,
-                    exactTargetModel,
-                    continuationName,
-                targetProfileId: resolvedTarget.Id,
-                targetCatalogPath: switchResult.DiagnosticTrace?.EffectiveModelCatalogJson,
-                cancellationToken: _cts.Token);
-
-            var openedInDesktop = await LaunchAndOpenContinuationAsync(forkResult.ForkedThreadId);
-            var namingFailed = forkResult.NameUpdateAttempted && !forkResult.NameUpdateSucceeded;
-            var verifiedNameLine = ThreadContinuationTitle.CreateVerifiedNameLine(
-                forkResult.Name,
-                forkResult.NameUpdateSucceeded);
-
-            ShowInfo(
-                Loc.ForkSuccessTitle,
-                $"Continuation created successfully.\n{verifiedNameLine}Provider: {forkResult.TargetModelProvider}\nModel: {forkResult.TargetModel}\nThread: {forkResult.ForkedThreadId}" +
-                (namingFailed
-                    ? "\nContinuation created, but its [copy] name could not be applied."
-                    : string.Empty) +
-                (openedInDesktop
-                    ? "\nOpened the exact continuation in Codex Desktop."
-                    : "\nContinuation is persisted, but Codex Desktop could not be opened to this thread automatically."),
-                namingFailed ? InfoBarSeverity.Warning : InfoBarSeverity.Success);
-        });
-
-        TargetStateChanged?.Invoke(this, EventArgs.Empty);
+            ShowInfo(Loc.ThreadPickerTitle, exception.Message, InfoBarSeverity.Warning);
+        }
     }
 
     [RelayCommand]
@@ -1081,96 +954,6 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
 
     private string? GetCredentialRevision(ApiProviderProfile profile) =>
         _secretStore.GetApiKeyRevision(profile.EndpointId ?? profile.Id);
-
-    private ApiProviderProfile ResolveAuthoritativeTargetProfile(Guid profileId) =>
-        _apiProviderStore.GetById(profileId)
-        ?? throw new InvalidOperationException("Destination API profile no longer exists.");
-
-    private async Task<bool> LaunchAndOpenContinuationAsync(string threadId)
-    {
-        if (_processManager is null || string.IsNullOrWhiteSpace(threadId))
-        {
-            return false;
-        }
-
-        if (!_processManager.TryLaunchDesktop())
-        {
-            return false;
-        }
-
-        // Wait for the registered MSIX app to appear in the process inventory
-        // before sending codex://threads/<id>; ShellExecute acceptance alone
-        // does not prove that Desktop has finished starting.
-        for (var attempt = 0; attempt < 60; attempt++)
-        {
-            if (_cts.IsCancellationRequested)
-            {
-                return false;
-            }
-
-            try
-            {
-                if (_processManager.FindRunningCodexProcesses().Any(process => process.Kind == CodexProcessKind.DesktopApp))
-                {
-                    return _processManager.TryOpenThreadDeepLink(threadId);
-                }
-            }
-            catch
-            {
-                return false;
-            }
-
-            try
-            {
-                await Task.Delay(TimeSpan.FromMilliseconds(500), _cts.Token);
-            }
-            catch (OperationCanceledException) when (_cts.IsCancellationRequested)
-            {
-                return false;
-            }
-        }
-
-        return false;
-    }
-
-    private static bool TryGetEnabledSelectedModel(ApiProviderProfile profile, out string model)
-    {
-        model = profile.GetEffectiveSelectedModel() ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(model))
-        {
-            return false;
-        }
-
-        var inventory = profile.ModelInventory;
-        if (inventory is null || inventory.Models.Count == 0)
-        {
-            // Legacy profile migration belongs to the target transaction, where
-            // it is persisted atomically with the configuration projection.
-            return true;
-        }
-
-        var selectedModel = model;
-        var candidate = inventory.Models.FirstOrDefault(candidate =>
-            string.Equals(candidate.Slug, selectedModel, StringComparison.Ordinal));
-        return candidate is not null && candidate.Enabled;
-    }
-
-    private static bool TryGetVerifiedTargetModel(
-        ApiProviderProfile profile,
-        TargetSwitchResult switchResult,
-        out string model)
-    {
-        if (!TryGetEnabledSelectedModel(profile, out model))
-        {
-            return false;
-        }
-
-        var trace = switchResult.DiagnosticTrace;
-        return trace is { ActiveModelListVerified: true } &&
-            string.Equals(trace.EffectiveModelProvider, profile.StableCodexProviderId, StringComparison.Ordinal) &&
-            string.Equals(trace.EffectiveModel, model, StringComparison.Ordinal) &&
-            !string.IsNullOrWhiteSpace(trace.EffectiveModelCatalogJson);
-    }
 
     private static void ApplyDiscoveredModelsToInventory(
         ApiProviderProfile profile,

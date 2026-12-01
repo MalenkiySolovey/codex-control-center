@@ -34,7 +34,6 @@ using CodexSwitcher.Core.Security.Totp;
 using CodexSwitcher.Core.Security.Verification;
 using CodexSwitcher.Core.Settings.Contracts;
 using CodexSwitcher.Core.Settings.Models;
-using CodexSwitcher.Core.Threads.Contracts;
 using CodexSwitcher.Core.Transfer.Contracts;
 using CodexSwitcher.Core.Transfer.Services;
 using CodexSwitcher.Core.Usage.Contracts;
@@ -43,7 +42,6 @@ using CodexSwitcher.Infra.Accounts.Storage;
 using CodexSwitcher.Infra.AgentState.Shadow;
 using CodexSwitcher.Infra.Codex.Routing;
 using CodexSwitcher.Infra.Codex.Runtime;
-using CodexSwitcher.Infra.Codex.Threads;
 using CodexSwitcher.Infra.Codex.Usage;
 using CodexSwitcher.Infra.Common.Logging;
 using CodexSwitcher.Infra.Common.Paths;
@@ -165,23 +163,6 @@ public static class ServiceCollectionExtensions
             capabilityCache: sp.GetRequiredService<ICodexCapabilityCache>(),
             executablePathAccessor: () => sp.GetRequiredService<AppSettings>().CodexExecutablePathOverride,
             registry: sp.GetRequiredService<ISwitchboardCodexProcessRegistry>()));
-
-        services.AddSingleton<ICodexThreadHandoffService>(sp =>
-        {
-            var settings = sp.GetRequiredService<AppSettings>();
-            var p = sp.GetRequiredService<AppPaths>();
-            var resolver = sp.GetRequiredService<ICodexRuntimeResolver>();
-            return new CodexThreadHandoffService(async () =>
-            {
-                var runtime = resolver.ResolveCurrentRuntime(settings.CodexExecutablePathOverride);
-                var codexPath = !string.IsNullOrWhiteSpace(runtime?.ExecutablePath)
-                    ? runtime.ExecutablePath
-                    : (!string.IsNullOrWhiteSpace(settings.CodexExecutablePathOverride) ? settings.CodexExecutablePathOverride : "codex");
-                var client = ControlCenterAppServer.Create(codexPath, p.Codex.CodexHome);
-                await client.StartAsync();
-                return client;
-            }, sp.GetService<IAuditLog>());
-        });
 
         services.AddSingleton<ILegacyMigrationService>(sp => new LegacyMigrationService(
             sp.GetRequiredService<IFileSystem>(),

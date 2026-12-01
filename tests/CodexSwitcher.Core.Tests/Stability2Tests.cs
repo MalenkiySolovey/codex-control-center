@@ -84,7 +84,7 @@ public sealed class Stability2Tests : IDisposable
     #region 1. Visual Correctness & Reactive ViewModel Tests
 
     [Fact]
-    public void AccountItemViewModel_InactiveMarkedUsed_VisualStateIsNormal_NotActiveOrWarning()
+    public void AccountItemViewModel_DisabledMultiplexerConnectionKeepsOrdinaryInactiveState()
     {
         var app = LoadAppAssembly();
         var itemType = app.GetType("CodexSwitcher.App.ViewModels.AccountItemViewModel")!;
@@ -97,7 +97,7 @@ public sealed class Stability2Tests : IDisposable
             AccountEmail = "inactive@example.com",
             Nickname = "Inactive Account",
             IsActive = false,
-            MarkedUsedAt = now.AddHours(-1) // Marked used recently!
+            MultiplexerEnabled = false,
         };
 
         var item = Activator.CreateInstance(itemType, profile, now, settings, null, false, false)!;
@@ -108,8 +108,8 @@ public sealed class Stability2Tests : IDisposable
         // Must be Normal, NEVER ActiveRouting or ActiveCredential
         Assert.Equal("Normal", stateValue);
 
-        var isMarkedUsedProp = itemType.GetProperty("IsMarkedUsed")!;
-        Assert.True((bool)isMarkedUsedProp.GetValue(item)!);
+        var availability = itemType.GetProperty("MultiplexerEnabled")!;
+        Assert.False((bool)availability.GetValue(item)!);
     }
 
     [Fact]

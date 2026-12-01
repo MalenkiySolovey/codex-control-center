@@ -358,8 +358,6 @@ public sealed class ReleaseHardeningTests
         var settings = new AppSettings
         {
             AlwaysConfirmSwitch = true,
-            CodexDesktopApiBalanceIntegrationEnabled = true,
-            CodexDesktopPreferNativeApiBalance = true,
             GracefulCloseTimeoutSeconds = 7,
             CodexExecutablePathOverride = @"C:\CustomBin\codex.exe"
         };
@@ -369,12 +367,10 @@ public sealed class ReleaseHardeningTests
 
         Assert.NotNull(deserialized);
         Assert.True(deserialized.AlwaysConfirmSwitch);
-        Assert.True(deserialized.CodexDesktopApiBalanceIntegrationEnabled);
-        Assert.True(deserialized.CodexDesktopPreferNativeApiBalance);
         Assert.Equal(7, deserialized.GracefulCloseTimeoutSeconds);
         Assert.Equal(@"C:\CustomBin\codex.exe", deserialized.CodexExecutablePathOverride);
-        Assert.False(new AppSettings().CodexDesktopApiBalanceIntegrationEnabled);
-        Assert.False(new AppSettings().CodexDesktopPreferNativeApiBalance);
+        Assert.False(json.Contains("CodexDesktopApiBalanceIntegrationEnabled", StringComparison.Ordinal));
+        Assert.False(json.Contains("CodexDesktopPreferNativeApiBalance", StringComparison.Ordinal));
     }
 
     [Fact]

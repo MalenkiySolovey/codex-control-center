@@ -85,12 +85,11 @@ public sealed class ProfileMetadata
     /// <summary>Indica se este perfil ocupa o slot ativo. Derivado por reconciliação; cache não-autoritativo.</summary>
     public bool IsActive { get; set; }
 
+    /// <summary>Whether this account is selectable in a managed multi-provider Codex window.</summary>
+    public bool MultiplexerEnabled { get; set; } = true;
+
     /// <summary>Versão do schema para migração futura.</summary>
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
-
-    /// <summary>Momento em que o usuário marcou manualmente este perfil como "usado" (UTC). O selo
-    /// visual (borda verde) dura 24h a partir daqui. Nulo se nunca marcado ou já expirado.</summary>
-    public DateTimeOffset? MarkedUsedAt { get; set; }
 
     /// <summary>Posição de exibição definida pelo usuário via drag-and-drop (crescente).</summary>
     public int SortOrder { get; set; }
@@ -134,8 +133,8 @@ public sealed class ProfileMetadata
         LastError = LastError is null ? null : LastError with { },
         BlobFingerprint = BlobFingerprint,
         IsActive = IsActive,
+        MultiplexerEnabled = MultiplexerEnabled,
         SchemaVersion = SchemaVersion,
-        MarkedUsedAt = MarkedUsedAt,
         SortOrder = SortOrder,
         SubscriptionTracking = SubscriptionTracking is null ? null : SubscriptionTracking with { },
         DetectedSubscription = DetectedSubscription is null ? null : DetectedSubscription with { },

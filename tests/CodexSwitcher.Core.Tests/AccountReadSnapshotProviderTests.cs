@@ -250,7 +250,7 @@ public sealed class AccountReadSnapshotProviderTests
         profile.LastRefreshedAt = DateTimeOffset.Parse("2026-10-11T11:00:00Z", CultureInfo.InvariantCulture);
         profile.LastError = ErrorInfo.Create(ErrorCategory.RefreshTokenExpired, "synthetic local error", DateTimeOffset.Parse("2026-10-12T12:00:00Z", CultureInfo.InvariantCulture));
         profile.BlobFingerprint = "synthetic-fingerprint-not-a-credential";
-        profile.MarkedUsedAt = DateTimeOffset.Parse("2026-10-13T13:00:00Z", CultureInfo.InvariantCulture);
+        profile.MultiplexerEnabled = false;
         profile.SubscriptionTracking = new SubscriptionTracking(
             new DateOnly(2026, 1, 5), new DateOnly(2026, 11, 5));
         profile.DetectedSubscription = new DetectedSubscriptionInfo(

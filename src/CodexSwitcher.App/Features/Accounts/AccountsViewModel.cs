@@ -427,10 +427,6 @@ public sealed partial class AccountsViewModel : ObservableObject, IDisposable
             }
         });
 
-        // Account transition succeeded: mark previous account as used
-        if (from is not null && result?.Outcome is SwitchOutcome.Success or SwitchOutcome.SuccessWithReopenWarning)
-            _registry.MarkUsed(from.Id);
-
         if (TargetStateChanged != null)
         {
             TargetStateChanged.Invoke(this, EventArgs.Empty);
@@ -806,12 +802,16 @@ public sealed partial class AccountsViewModel : ObservableObject, IDisposable
         _settingsStore.Save(_settings);
     }
 
-    [RelayCommand]
-    private void MarkNeedsReLogin(AccountItemViewModel? item)
+    public void SetMultiplexerAvailability(AccountItemViewModel item, bool enabled)
     {
-        if (item is null) return;
-        _registry.MarkNeedsReLogin(item.Id);
-        Rebuild(_lastActiveTarget, _lastIsRoutingActiveToApi);
+        try
+        {
+            if (_registry.SetMultiplexerEnabled(item.Id, enabled)) item.MultiplexerEnabled = enabled;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            ShowInfo(Loc.ErrorTitle, exception.Message, InfoBarSeverity.Error);
+        }
     }
 
     [RelayCommand]
@@ -843,22 +843,6 @@ public sealed partial class AccountsViewModel : ObservableObject, IDisposable
         {
             ShowInfo(Loc.ErrorTitle, ex.Message, InfoBarSeverity.Error);
         }
-    }
-
-    [RelayCommand]
-    private void MarkUsed(AccountItemViewModel? item)
-    {
-        if (item is null) return;
-        _registry.MarkUsed(item.Id);
-        Rebuild(_lastActiveTarget, _lastIsRoutingActiveToApi);
-    }
-
-    [RelayCommand]
-    private void UnmarkUsed(AccountItemViewModel? item)
-    {
-        if (item is null) return;
-        _registry.UnmarkUsed(item.Id);
-        Rebuild(_lastActiveTarget, _lastIsRoutingActiveToApi);
     }
 
     [RelayCommand]

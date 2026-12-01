@@ -63,13 +63,7 @@ public sealed class ProfileService
 
     public int RecoverOrphanProfiles() => _authReconciler.RecoverOrphanProfiles();
 
-    public void MarkNeedsReLogin(Guid id) => _registry.MarkNeedsReLogin(id);
-
     public ProfileMetadata Reauthenticate(Guid id, byte[] authJson) => _authReconciler.Reauthenticate(id, authJson);
-
-    public void MarkUsed(Guid id) => _registry.MarkUsed(id);
-
-    public void UnmarkUsed(Guid id) => _registry.UnmarkUsed(id);
 
     public void Reorder(IReadOnlyList<Guid> orderedIds) => _registry.Reorder(orderedIds);
 

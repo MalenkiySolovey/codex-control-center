@@ -93,6 +93,9 @@ public sealed class ApiProviderProfile
     /// <summary>Status of the profile credentials.</summary>
     public ApiProviderProfileStatus Status { get; set; } = ApiProviderProfileStatus.Active;
 
+    /// <summary>Whether this concrete connection is selectable in a managed multi-provider Codex window.</summary>
+    public bool MultiplexerEnabled { get; set; } = true;
+
     /// <summary>Creation timestamp (UTC).</summary>
     public DateTimeOffset CreatedAt { get; init; } = DateTimeOffset.UtcNow;
 

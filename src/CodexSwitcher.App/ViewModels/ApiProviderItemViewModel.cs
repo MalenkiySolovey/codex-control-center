@@ -93,8 +93,13 @@ public sealed partial class ApiProviderItemViewModel : ObservableObject
     public Guid Id => Profile.Id;
     public string ProfileFilesLabel => Strings.Current.ProfileConfigurationFiles;
     public string ProfileActionsLabel => Strings.Current.ApiProfileActions(DisplayName);
+    public string MultiplexerAvailabilityLabel => Loc.MultiplexerAvailability;
+    public string MultiplexerAvailabilityHint => Loc.MultiplexerAvailabilityHint;
     public string StableCodexProviderId => Profile.StableCodexProviderId;
     public string? CatalogProviderId => Profile.CatalogProviderId;
+
+    [ObservableProperty]
+    public partial bool MultiplexerEnabled { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanSwitch))]
@@ -289,6 +294,7 @@ public sealed partial class ApiProviderItemViewModel : ObservableObject
         SelectedModel = profile.GetEffectiveSelectedModel() ?? string.Empty;
         KeyPreview = profile.KeyPreview;
         Status = profile.Status;
+        MultiplexerEnabled = profile.MultiplexerEnabled;
         RoutePoolLabel = profile.RoutePoolLabel;
         CompatibilityLevel = profile.CompatibilityLevel;
 
@@ -317,6 +323,7 @@ public sealed partial class ApiProviderItemViewModel : ObservableObject
         BaseUrl = updated.BaseUrl;
         KeyPreview = updated.KeyPreview;
         Status = updated.Status;
+        MultiplexerEnabled = updated.MultiplexerEnabled;
         RoutePoolLabel = updated.RoutePoolLabel;
         CompatibilityLevel = updated.CompatibilityLevel;
 

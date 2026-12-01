@@ -1,7 +1,6 @@
 using CodexSwitcher.Core.Accounts.Contracts;
 using CodexSwitcher.Core.Accounts.Models;
 using CodexSwitcher.Core.Common.Enums;
-using CodexSwitcher.Core.Common.Errors;
 using CodexSwitcher.Core.Common.Logging;
 using CodexSwitcher.Core.Common.Time;
 
@@ -214,38 +213,13 @@ public sealed class AccountRegistry
         }
     }
 
-    public void MarkNeedsReLogin(Guid id)
+    public bool SetMultiplexerEnabled(Guid id, bool enabled)
     {
         lock (SyncRoot)
         {
-            UpdateUnderLock(id, profile =>
-            {
-                profile.HealthStatus = HealthStatus.NeedsReLogin;
-                profile.LastError = ErrorInfo.Create(
-                    ErrorCategory.RefreshTokenExpired,
-                    "Marcado manualmente como precisa re-login.",
-                    _clock.UtcNow);
-            });
-        }
-    }
-
-    public void MarkUsed(Guid id)
-    {
-        lock (SyncRoot)
-        {
-            var profile = UpdateUnderLock(id, item => item.MarkedUsedAt = _clock.UtcNow);
-            if (profile is not null)
-                _audit.Record("mark-used", "ok", profile.DisplayName);
-        }
-    }
-
-    public void UnmarkUsed(Guid id)
-    {
-        lock (SyncRoot)
-        {
-            var profile = UpdateUnderLock(id, item => item.MarkedUsedAt = null);
-            if (profile is not null)
-                _audit.Record("unmark-used", "ok", profile.DisplayName);
+            if (FindUnderLock(id) is not { } current) return false;
+            if (current.MultiplexerEnabled == enabled) return true;
+            return UpdateUnderLock(id, profile => profile.MultiplexerEnabled = enabled) is not null;
         }
     }
 

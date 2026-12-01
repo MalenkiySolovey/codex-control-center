@@ -111,7 +111,7 @@ public sealed partial class AccountItemViewModel : ObservableObject
         LastSwitchedTooltip = profile.LastSwitchedAt?.ToLocalTime().ToString("dd/MM/yyyy HH:mm", System.Globalization.CultureInfo.InvariantCulture) ?? "-";
 
         HealthText = ComputeHealthText(profile, now, settings);
-        IsMarkedUsed = profile.MarkedUsedAt is { } markedAt && (now - markedAt) < TimeSpan.FromHours(24);
+        MultiplexerEnabled = profile.MultiplexerEnabled;
 
         var today = DateOnly.FromDateTime(now.LocalDateTime);
         var subPres = SubscriptionPresentationResolver.Resolve(
@@ -200,9 +200,8 @@ public sealed partial class AccountItemViewModel : ObservableObject
 
     public bool NeedsAttention => Badge is AccountBadge.NeedsReLogin or AccountBadge.Error;
 
-    /// <summary>Marcado como "usado" nas últimas 24h. Ver <see cref="ProfileMetadata.MarkedUsedAt"/>.</summary>
     [ObservableProperty]
-    public partial bool IsMarkedUsed { get; set; }
+    public partial bool MultiplexerEnabled { get; set; }
 
     /// <summary>Fully in use: active in auth.json AND routing in config.toml is set to openai.</summary>
     public bool IsInUse => IsActive && IsRoutingActive;
@@ -212,7 +211,7 @@ public sealed partial class AccountItemViewModel : ObservableObject
     /// <summary>
     /// Current semantic visual state for the full card border and background.
     /// Invariant: ONLY active/current routing or credential states receive special borders.
-    /// Marked-used or inactive accounts ALWAYS receive neutral Normal state.
+    /// Inactive accounts receive the neutral state.
     /// </summary>
     public AccountCardVisualState CardVisualState =>
         IsActive && IsRoutingActive ? AccountCardVisualState.ActiveRouting :
@@ -243,7 +242,7 @@ public sealed partial class AccountItemViewModel : ObservableObject
         LastSwitchedTooltip = profile.LastSwitchedAt?.ToLocalTime().ToString("dd/MM/yyyy HH:mm", System.Globalization.CultureInfo.InvariantCulture) ?? "-";
 
         HealthText = ComputeHealthText(profile, now, settings);
-        IsMarkedUsed = profile.MarkedUsedAt is { } markedAt && (now - markedAt) < TimeSpan.FromHours(24);
+        MultiplexerEnabled = profile.MultiplexerEnabled;
 
         var today = DateOnly.FromDateTime(now.LocalDateTime);
         var subPres = SubscriptionPresentationResolver.Resolve(
@@ -263,9 +262,8 @@ public sealed partial class AccountItemViewModel : ObservableObject
     public string RenameLabel => Loc.Rename;
     public string ReauthenticateLabel => Loc.Reauthenticate;
     public string SubscriptionTrackingLabel => Loc.SubscriptionTrackingLabel;
-    public string MarkReLoginLabel => Loc.MarkNeedsReLogin;
-    public string MarkUsedLabel => Loc.MarkUsed;
-    public string UnmarkUsedLabel => Loc.UnmarkUsed;
+    public string MultiplexerAvailabilityLabel => Loc.MultiplexerAvailability;
+    public string MultiplexerAvailabilityHint => Loc.MultiplexerAvailabilityHint;
     public string MoveUpLabel => Loc.MoveUp;
     public string MoveDownLabel => Loc.MoveDown;
     public string RemoveLabel => Loc.Remove;

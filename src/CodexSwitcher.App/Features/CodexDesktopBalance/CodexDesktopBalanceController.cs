@@ -1,6 +1,7 @@
-using Codex.RuntimeKit.Lifecycle;
-using Codex.RuntimeKit.Configuration;
+using System.Text;
 using System.Text.Json;
+using Codex.RuntimeKit.AppServer;
+using Codex.RuntimeKit.Configuration;
 using Codex.RuntimeKit.Desktop.DebugTransport;
 using Codex.RuntimeKit.Desktop.Discovery;
 using Codex.RuntimeKit.Desktop.Renderer;
@@ -11,229 +12,156 @@ using CodexSwitcher.Core.Providers.Models;
 using CodexSwitcher.Core.Providers.Services;
 using CodexSwitcher.Core.Routing.Contracts;
 using CodexSwitcher.Core.Routing.Models;
-using CodexSwitcher.Core.Security.Secrets;
 using CodexSwitcher.Core.Settings.Models;
+using CodexSwitcher.Infra.Codex.Runtime;
 using Microsoft.Extensions.Hosting;
 
 namespace CodexSwitcher.App.Features.CodexDesktopBalance;
 
-/// <summary>Coordinates the opt-in balance extension for verified, managed API Desktop sessions.</summary>
-public sealed class CodexDesktopBalanceController(
-    AppSettings settings,
-    ICodexLaunchService launchService,
-    IApiProviderStore providerStore,
-    IApiKeySecretStore apiKeyStore,
-    IProviderInspectionService inspectionService,
-    ICodexRoutingConfigStore routingConfigStore) : BackgroundService
+/// <summary>Shows third-party usage for the verified default of an owned multi-provider Desktop session.</summary>
+public sealed class CodexDesktopBalanceController(ICodexLaunchService launchService, IApiProviderStore providerStore,
+    IApiKeySecretStore apiKeyStore, IProviderInspectionService inspectionService) : BackgroundService
 {
-    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(2);
-    private readonly CodexDesktopBalanceBillingRefresh _billing = new(inspectionService);
     private static readonly WindowsStorePackageVerifier StoreVerifier = new();
     private static readonly CodexDesktopDiscovery Discovery = new();
     private static readonly CodexDesktopDebugTransport Transport = new();
     private static readonly WindowsCodexDesktopListenerOwnerResolver ListenerOwner = new();
+    private readonly CodexDesktopBalanceBillingRefresh _billing = new(inspectionService);
     private readonly CodexDesktopNativeUsagePackage _nativePackages = new(StoreVerifier);
-    private readonly Dictionary<Guid, CodexDesktopUsageAttachment> _attachments = [];
-    private string _statusText = Strings.Current.CodexDesktopBalanceStatusOff;
+    private readonly Dictionary<Guid, PresentationAttachment> _attachments = [];
+    private string _statusText = Strings.Current.CodexDesktopBalanceStatusNoApiSessions;
 
     public event Action? StatusChanged;
-
     public string StatusText => Volatile.Read(ref _statusText);
-
-    public void NotifyConfigurationChanged()
-    {
-        if (!settings.CodexDesktopApiBalanceIntegrationEnabled)
-        {
-            SetStatus(Strings.Current.CodexDesktopBalanceStatusOff);
-        }
-    }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
         try
         {
-            while (!stoppingToken.IsCancellationRequested)
+            do
             {
-                try
-                {
-                    await RefreshAsync(stoppingToken).ConfigureAwait(false);
-                }
+                try { await RefreshAsync(stoppingToken).ConfigureAwait(false); }
                 catch (Exception) when (!stoppingToken.IsCancellationRequested)
                 {
                     await DetachAllAsync().ConfigureAwait(false);
                     SetStatus(Strings.Current.CodexDesktopBalanceStatusUnavailable);
                 }
-
-                await Task.Delay(PollInterval, stoppingToken).ConfigureAwait(false);
-            }
+            } while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
         }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-        {
-        }
-        finally
-        {
-            await Task.WhenAll(DetachAllAsync(), _billing.DrainAsync()).ConfigureAwait(false);
-        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
+        finally { await Task.WhenAll(DetachAllAsync(), _billing.DrainAsync()).ConfigureAwait(false); }
     }
 
-    private async Task RefreshAsync(CancellationToken cancellationToken)
+    private async Task RefreshAsync(CancellationToken token)
     {
-        if (!settings.CodexDesktopApiBalanceIntegrationEnabled)
-        {
-            _billing.Retain([]);
-            await DetachAllAsync().ConfigureAwait(false);
-            SetStatus(Strings.Current.CodexDesktopBalanceStatusOff);
-            return;
-        }
+        if (launchService is not CodexLaunchService owned) return;
+        var sessions = owned.GetRunningSessions().Where(session => session.UseMultipleProviders).ToArray();
+        var pending = sessions.ToDictionary(session => session.Id, session => GetScope(owned.GetManagedMultiplexer(session.Id)));
+        foreach (var (session, attached) in _attachments.ToArray())
+            if (!pending.TryGetValue(session, out var current) || current?.Key != attached.Scope)
+                await DetachAsync(session).ConfigureAwait(false);
+        _billing.Retain(pending.Values.OfType<ApiScope>().Select(binding => binding.Key.Profile).ToHashSet());
 
-        var sessions = launchService.GetRunningSessions()
-            .Where(session => session.TargetKind == CodexLaunchTargetKind.ApiProvider &&
-                              session.RuntimeKind == CodexLaunchRuntimeKind.Desktop)
-            .ToArray();
         if (sessions.Length == 0)
         {
-            _billing.Retain([]);
-            await DetachAllAsync().ConfigureAwait(false);
             SetStatus(Strings.Current.CodexDesktopBalanceStatusNoApiSessions);
             return;
         }
 
-        var liveIds = sessions.Select(session => session.Id).ToHashSet();
-        await Task.WhenAll(_attachments.Keys.Where(id => !liveIds.Contains(id)).ToArray().Select(DetachAsync))
-            .ConfigureAwait(false);
-        _billing.Retain(sessions.Select(session => session.CredentialProfileId).ToHashSet());
-
-        var ambiguousProfiles = sessions.GroupBy(session => session.LaunchProfileId)
-            .Where(group => group.Count() > 1)
-            .Select(group => group.Key)
-            .ToHashSet();
-        var preferNative = settings.CodexDesktopPreferNativeApiBalance;
-        var installed = 0;
         var native = 0;
-        string? firstFailure = null;
-        string? nativeDiagnostic = null;
+        var fallback = 0;
+        string? failure = null;
         foreach (var session in sessions)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var failure = ambiguousProfiles.Contains(session.LaunchProfileId)
-                ? Strings.Current.CodexDesktopBalanceStatusAmbiguousProfile
-                : await PresentAsync(session, preferNative, cancellationToken).ConfigureAwait(false);
-            _attachments.TryGetValue(session.Id, out var currentAttachment);
-            if (currentAttachment?.NativeDiagnostic is { } diagnostic)
-                nativeDiagnostic ??= DescribeUsageResult(diagnostic);
-            if (failure is null && currentAttachment is not null)
+            if (pending.GetValueOrDefault(session.Id) is not { } scope) continue;
+            var result = await PresentAsync(session, owned.GetManagedMultiplexer(session.Id), scope, token).ConfigureAwait(false);
+            if (result is null)
             {
-                installed++;
-                if (currentAttachment.IsNativeActive)
-                    native++;
+                if (_attachments[session.Id].Attachment.IsNativeActive) native++;
+                else fallback++;
             }
-            else
-            {
-                firstFailure ??= failure;
-                if (failure != Strings.Current.CodexDesktopBalanceStatusPlacementFailed ||
-                    currentAttachment?.IsNativeActive != true)
-                {
-                    await DetachAsync(session.Id).ConfigureAwait(false);
-                }
-            }
+            else failure ??= result;
         }
 
-        var status = installed == 0
-            ? firstFailure ?? Strings.Current.CodexDesktopBalanceStatusUnavailable
-            : preferNative
-                ? Strings.Current.CodexDesktopBalanceStatusNativeWatching(native, installed - native, sessions.Length - installed)
-                : Strings.Current.CodexDesktopBalanceStatusWatching(installed, sessions.Length - installed);
-        SetStatus(nativeDiagnostic is null ? status : $"{status} {nativeDiagnostic}");
+        SetStatus(native + fallback == 0 ? failure ?? Strings.Current.CodexDesktopBalanceStatusNoApiRoute
+            : Strings.Current.CodexDesktopBalanceStatusNativeWatching(native, fallback, sessions.Length - native - fallback));
     }
 
-    private async Task<string?> PresentAsync(
-        CodexLaunchSession session,
-        bool preferNative,
-        CancellationToken cancellationToken)
+    private async Task<string?> PresentAsync(CodexLaunchSession session, CodexAppServerMultiplexer mux, ApiScope scope,
+        CancellationToken token)
     {
-        try
+        var loc = Strings.Current;
+        if (session.CodexHomePath is not { } codeHome) return loc.CodexDesktopBalanceStatusInvalidProfile;
+        _attachments.TryGetValue(session.Id, out var current);
+        var installation = current?.Attachment.Installation ?? Discovery.FindForProcess(session.ProcessId, session.StartedAt, StoreVerifier);
+        if (installation is null) return loc.CodexDesktopBalanceStatusDesktopUnavailable;
+        if (!CodexDesktopBalanceCompatibilityPolicy.IsSupportedVersion(installation.Version))
+            return loc.CodexDesktopBalanceStatusUnsupportedVersion;
+        if (!CodexDesktopDebugEndpoint.TryReadManagedProfile(Path.Combine(codeHome, "user-data"), installation.ExecutablePath,
+                session.ProcessId, session.StartedAt, ListenerOwner, out var endpoint) || endpoint is null)
+            return loc.CodexDesktopBalanceStatusRestartProfile;
+        var targets = await Transport.GetTargetsAsync(endpoint, token).ConfigureAwait(false);
+        if (CodexDesktopRendererVerifier.SelectMainRenderer(targets, endpoint.Port).Target is not { } target)
+            return loc.CodexDesktopBalanceStatusWaitingForRenderer;
+
+        if (current is null || !current.Attachment.Matches(endpoint, target, currentPreference: true))
         {
-            if (session.CodexHomePath is not { } codeHome || !Path.IsPathFullyQualified(codeHome))
-                return Strings.Current.CodexDesktopBalanceStatusInvalidProfile;
-
-            var binding = ReadBinding(session, codeHome, out var failure);
-            if (binding is null) return failure;
-            if (binding.ProviderProfile.Status != ApiProviderProfileStatus.Active)
-                return Strings.Current.CodexDesktopBalanceStatusProviderUnavailable;
-
-            var credentialRevision = GetCurrentRevision(session);
-            if (string.IsNullOrWhiteSpace(credentialRevision))
-                return Strings.Current.CodexDesktopBalanceStatusCredentialUnavailable;
-            if (!string.Equals(session.CredentialRevision, credentialRevision, StringComparison.Ordinal))
-                return Strings.Current.CodexDesktopBalanceStatusCredentialChanged;
-
-            _attachments.TryGetValue(session.Id, out var attachment);
-            var installation = attachment?.Installation ?? Discovery.FindForProcess(session.ProcessId, session.StartedAt, StoreVerifier);
-            if (installation is null) return Strings.Current.CodexDesktopBalanceStatusDesktopUnavailable;
-            if (!CodexDesktopBalanceCompatibilityPolicy.IsSupportedVersion(installation.Version))
-                return Strings.Current.CodexDesktopBalanceStatusUnsupportedVersion;
-
-            if (!CodexDesktopDebugEndpoint.TryReadManagedProfile(Path.Combine(codeHome, "user-data"), installation.ExecutablePath,
-                    session.ProcessId, session.StartedAt, ListenerOwner, out var endpoint) || endpoint is null)
-                return Strings.Current.CodexDesktopBalanceStatusRestartProfile;
-
-            var targets = await Transport.GetTargetsAsync(endpoint, cancellationToken).ConfigureAwait(false);
-            var selection = CodexDesktopRendererVerifier.SelectMainRenderer(targets, endpoint.Port);
-            if (selection.Target is not { } target)
-                return Strings.Current.CodexDesktopBalanceStatusWaitingForRenderer;
-
-            if (attachment is null || !attachment.Matches(endpoint, target, preferNative))
-            {
-                await DetachAsync(session.Id).ConfigureAwait(false);
-                var attached = await Transport.AttachToMainRendererAsync(endpoint, targets, cancellationToken).ConfigureAwait(false);
-                if (attached.Session is not { } renderer) return Strings.Current.CodexDesktopBalanceStatusWaitingForRenderer;
-                attachment = new CodexDesktopUsageAttachment(endpoint, renderer, installation, _nativePackages, preferNative);
-                _attachments.Add(session.Id, attachment);
-            }
-
-            _billing.Schedule(binding.ProviderProfile, credentialRevision, cancellationToken);
-            var russian = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ru";
-            var result = await attachment.PresentAsync(GetCurrentPayload, cancellationToken).ConfigureAwait(false);
-            return DescribeUsageResult(result);
-
-            JsonElement? GetCurrentPayload(CodexDesktopUsageSurface surface)
-            {
-                if (CreateCurrentPresentation() is not { } presentation) return null;
-                if (surface == CodexDesktopUsageSurface.Native)
-                {
-                    var payload = CodexDesktopNativeUsagePayload.FromPresentation(presentation, russian);
-                    return payload is null ? null : JsonSerializer.SerializeToElement(payload);
-                }
-
-                var fallback = CodexDesktopBalanceRendererPayload.FromPresentation(presentation, russian);
-                return fallback is null ? null : JsonSerializer.SerializeToElement(fallback);
-            }
-
-            CodexDesktopBalancePresentation? CreateCurrentPresentation()
-            {
-                // Renderer initialization can cross a route, credential, or option change. Bind again immediately before publishing.
-                if (!settings.CodexDesktopApiBalanceIntegrationEnabled ||
-                    settings.CodexDesktopPreferNativeApiBalance != preferNative ||
-                    ReadBinding(session, codeHome, out _) is not { ProviderProfile.Status: ApiProviderProfileStatus.Active } current ||
-                    !string.Equals(GetCurrentRevision(session), credentialRevision, StringComparison.Ordinal))
-                {
-                    return null;
-                }
-
-                return CodexDesktopBalancePresentationMapper.Create(
-                    new ActiveTarget.Api(current.ProviderProfile),
-                    CodexDesktopBalancePresentationMapper.CreateCodeHomeFingerprint(codeHome),
-                    credentialRevision,
-                    DateTimeOffset.UtcNow);
-            }
+            await DetachAsync(session.Id).ConfigureAwait(false);
+            var attached = await Transport.AttachToManagedEditorAsync(endpoint, targets, token).ConfigureAwait(false);
+            if (attached.Session is not { } renderer) return loc.CodexDesktopBalanceStatusWaitingForRenderer;
+            var attachment = new CodexDesktopUsageAttachment(endpoint, renderer, installation, _nativePackages, preferNative: true);
+            current = new(scope.Key, attachment);
+            _attachments.Add(session.Id, current);
         }
-        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+
+        _billing.Schedule(scope.Provider, scope.CredentialRevision, token);
+        var russian = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ru";
+        var result = await current.Attachment.PresentAsync(surface =>
         {
-            return Strings.Current.CodexDesktopBalanceStatusUnavailable;
+            if (GetScope(mux) is not { } fresh || fresh.Key != scope.Key) return null;
+            var presentation = CodexDesktopBalancePresentationMapper.Create(new ActiveTarget.Api(fresh.Provider),
+                CodexDesktopBalancePresentationMapper.CreateCodeHomeFingerprint(codeHome), fresh.CredentialRevision,
+                DateTimeOffset.UtcNow);
+            if (surface == CodexDesktopUsageSurface.Native)
+            {
+                var native = CodexDesktopNativeUsagePayload.FromPresentation(presentation, russian);
+                return native is null ? null : JsonSerializer.SerializeToElement(native);
+            }
+            var fallback = CodexDesktopBalanceRendererPayload.FromPresentation(presentation, russian);
+            return fallback is null ? null : JsonSerializer.SerializeToElement(fallback);
+        }, token).ConfigureAwait(false);
+        if (GetScope(mux)?.Key != scope.Key)
+        {
+            await DetachAsync(session.Id).ConfigureAwait(false);
+            return loc.CodexDesktopBalanceStatusRouteChanged;
         }
+        return Describe(result);
     }
 
-    private static string? DescribeUsageResult(CodexDesktopUsageResult result) => result switch
+    private ApiScope? GetScope(CodexAppServerMultiplexer mux)
+    {
+        var admission = mux.ReadAdmission();
+        var desktop = mux.GetDesktopStatus();
+        if (admission.DefaultProfileId is not { } id || !desktop.Initialized || desktop.ConnectionId is not { } connection ||
+            admission.Profiles.GetValueOrDefault(id) != CodexMultiplexerAvailability.Enabled ||
+            mux.GetProfileFiles(id)?.CatalogPath is null ||
+            mux.ReadRevisionStatus(id) is not
+            { State: CodexProfileRevisionState.Current or CodexProfileRevisionState.Pending, Applied: var revision } ||
+            !mux.GetWorkers().Any(worker => worker.ProfileId == id && worker.Connected && worker.RevisionId == revision.RevisionId) ||
+            providerStore.GetById(id) is not { Status: ApiProviderProfileStatus.Active, MultiplexerEnabled: true } provider)
+            return null;
+
+        var owner = provider.EndpointId ?? provider.Id;
+        var current = apiKeyStore.GetApiKeyRevision(owner);
+        if (owner != revision.CredentialReference || string.IsNullOrWhiteSpace(current) ||
+            CodexProfileRevisionStore.Hash(Encoding.UTF8.GetBytes(current)) != revision.CredentialRevision ||
+            mux.ReadAdmission().Revision != admission.Revision)
+            return null;
+        return new(new(connection, admission.Revision, id, revision.RevisionId), provider, current);
+    }
+
+    private static string? Describe(CodexDesktopUsageResult result) => result switch
     {
         CodexDesktopUsageResult.Presented => null,
         CodexDesktopUsageResult.NoApiRoute => Strings.Current.CodexDesktopBalanceStatusNoApiRoute,
@@ -249,42 +177,9 @@ public sealed class CodexDesktopBalanceController(
         _ => Strings.Current.CodexDesktopBalanceStatusUnavailable,
     };
 
-    private CodexDesktopBalanceSessionBinding? ReadBinding(CodexLaunchSession session, string codeHome, out string failure)
-    {
-        var configPath = Path.Combine(codeHome, "config.toml");
-        if (!File.Exists(configPath))
-        {
-            failure = Strings.Current.CodexDesktopBalanceStatusRouteChanged;
-            return null;
-        }
-
-        var routing = routingConfigStore.ReadRoutingState(configPath);
-        if (CodexDesktopBalanceSessionResolver.TryResolve(session, settings.CodexLaunchProfiles ?? [], providerStore.GetAll(),
-                routing, out var binding, out var resolutionFailure))
-        {
-            failure = string.Empty;
-            return binding;
-        }
-
-        failure = resolutionFailure switch
-        {
-            CodexDesktopBalanceSessionResolutionFailure.LaunchProfileMissing or
-                CodexDesktopBalanceSessionResolutionFailure.AmbiguousLaunchProfile or
-                CodexDesktopBalanceSessionResolutionFailure.LaunchProfileChanged => Strings.Current.CodexDesktopBalanceStatusInvalidProfile,
-            CodexDesktopBalanceSessionResolutionFailure.NotApiRoute => Strings.Current.CodexDesktopBalanceStatusNoApiRoute,
-            CodexDesktopBalanceSessionResolutionFailure.CredentialProfileChanged => Strings.Current.CodexDesktopBalanceStatusCredentialChanged,
-            _ => Strings.Current.CodexDesktopBalanceStatusProviderUnavailable,
-        };
-        return null;
-    }
-
-    private string? GetCurrentRevision(CodexLaunchSession session) =>
-        session.CredentialOwnerId is { } ownerId ? apiKeyStore.GetApiKeyRevision(ownerId) : null;
-
     private Task DetachAllAsync() => Task.WhenAll(_attachments.Keys.ToArray().Select(DetachAsync));
-
-    private Task DetachAsync(Guid sessionId) =>
-        _attachments.Remove(sessionId, out var attachment) ? attachment.DisposeAsync().AsTask() : Task.CompletedTask;
+    private Task DetachAsync(Guid id) =>
+        _attachments.Remove(id, out var attachment) ? attachment.Attachment.DisposeAsync().AsTask() : Task.CompletedTask;
 
     private void SetStatus(string value)
     {
@@ -292,4 +187,8 @@ public sealed class CodexDesktopBalanceController(
         try { StatusChanged?.Invoke(); }
         catch { }
     }
+
+    private sealed record ScopeKey(Guid Connection, long Admission, Guid Profile, string Revision);
+    private sealed record ApiScope(ScopeKey Key, ApiProviderProfile Provider, string CredentialRevision);
+    private sealed record PresentationAttachment(ScopeKey Scope, CodexDesktopUsageAttachment Attachment);
 }

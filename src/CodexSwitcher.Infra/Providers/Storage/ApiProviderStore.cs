@@ -12,7 +12,7 @@ namespace CodexSwitcher.Infra.Providers.Storage;
 /// anti-truncation invariants, and corrupt-index recovery fail-safe.
 /// Plaintext secrets are strictly excluded from this store.
 /// </summary>
-public sealed class ApiProviderStore : IApiProviderStore
+public sealed class ApiProviderStore : IApiProviderStore, IApiProviderProfileChanges
 {
     private const int MaxRollingBackups = 10;
 
@@ -30,6 +30,8 @@ public sealed class ApiProviderStore : IApiProviderStore
     private readonly object _sync = new();
     private string? _lastSavedJson;
     private int? _lastKnownCount;
+
+    public event Action? ProfilesChanged;
 
     public ApiProviderStore(IFileSystem fs, string filePath, IApiKeySecretStore? secretStore = null)
     {
@@ -121,6 +123,7 @@ public sealed class ApiProviderStore : IApiProviderStore
             var index = list.FindIndex(p => p.Id == profile.Id);
             if (index >= 0)
             {
+                profile.MultiplexerEnabled = list[index].MultiplexerEnabled;
                 list[index] = profile;
             }
             else
@@ -129,6 +132,7 @@ public sealed class ApiProviderStore : IApiProviderStore
             }
             SaveInternal(list, ApiProviderSaveIntent.NormalUpdate);
         }
+        NotifyProfilesChanged();
     }
 
     public bool TryUpdateBillingSnapshot(ApiProviderProfile expectedProfile, ProviderBillingSnapshot snapshot)
@@ -183,8 +187,13 @@ public sealed class ApiProviderStore : IApiProviderStore
         ArgumentNullException.ThrowIfNull(profiles);
         lock (_sync)
         {
-            SaveInternal(profiles.ToList(), intent);
+            var stored = LoadInternal().ToDictionary(profile => profile.Id);
+            var updated = profiles.ToList();
+            foreach (var profile in updated)
+                if (stored.TryGetValue(profile.Id, out var existing)) profile.MultiplexerEnabled = existing.MultiplexerEnabled;
+            SaveInternal(updated, intent);
         }
+        NotifyProfilesChanged();
     }
 
     public bool Delete(Guid id)
@@ -193,12 +202,11 @@ public sealed class ApiProviderStore : IApiProviderStore
         {
             var list = LoadInternal();
             var removed = list.RemoveAll(p => p.Id == id) > 0;
-            if (removed)
-            {
-                SaveInternal(list, ApiProviderSaveIntent.ExplicitDelete);
-            }
-            return removed;
+            if (!removed) return false;
+            SaveInternal(list, ApiProviderSaveIntent.ExplicitDelete);
         }
+        NotifyProfilesChanged();
+        return true;
     }
 
     private static bool HasSameInspectionIdentity(ApiProviderProfile current, ApiProviderProfile expected) =>
@@ -225,8 +233,29 @@ public sealed class ApiProviderStore : IApiProviderStore
             if (profile is null) return false;
             profile.Status = status;
             SaveInternal(list, ApiProviderSaveIntent.NormalUpdate);
-            return true;
         }
+        NotifyProfilesChanged();
+        return true;
+    }
+
+    public bool SetMultiplexerEnabled(Guid id, bool enabled)
+    {
+        lock (_sync)
+        {
+            var profiles = LoadInternal();
+            if (profiles.Find(profile => profile.Id == id) is not { } profile) return false;
+            if (profile.MultiplexerEnabled == enabled) return true;
+            profile.MultiplexerEnabled = enabled;
+            SaveInternal(profiles, ApiProviderSaveIntent.NormalUpdate);
+        }
+        NotifyProfilesChanged();
+        return true;
+    }
+
+    private void NotifyProfilesChanged()
+    {
+        try { ProfilesChanged?.Invoke(); }
+        catch { }
     }
 
     private List<ApiProviderProfile> LoadInternal()

@@ -585,17 +585,16 @@
                                             <FontIcon Glyph="&#xE72C;" FontSize="13" />
                                         </Button>
 
-                                        <!-- Col 6: Switch / In Use -->
-                                        <Button Grid.Column="6" VerticalAlignment="Center" Click="OnSwitchClick"
-                                                Visibility="{x:Bind CanSwitch, Mode=OneWay, Converter={StaticResource BoolToVis}}"
-                                                Background="{ThemeResource BrandAccentBrush}"
-                                                Foreground="{ThemeResource BrandOnAccentBrush}">
-                                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                                <FontIcon Glyph="&#xE8AB;" FontSize="14" />
-                                                <TextBlock Text="{x:Bind SwitchLabel}" />
-                                            </StackPanel>
-                                        </Button>
-                                        <Border Grid.Column="6" VerticalAlignment="Center" Padding="10,6"
+                                        <StackPanel Grid.Column="6" VerticalAlignment="Center" Spacing="4">
+                                            <CheckBox Content="{x:Bind MultiplexerAvailabilityLabel}" MinWidth="0"
+                                                      IsChecked="{x:Bind MultiplexerEnabled, Mode=OneWay}"
+                                                      ToolTipService.ToolTip="{x:Bind MultiplexerAvailabilityHint}"
+                                                      Click="OnAccountAvailabilityClick" />
+                                            <Button Click="OnSwitchClick" Background="Transparent" Padding="6,3"
+                                                    Visibility="{x:Bind CanSwitch, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                                                <TextBlock Text="{x:Bind SwitchLabel}" FontSize="12" />
+                                            </Button>
+                                            <Border VerticalAlignment="Center" Padding="10,6"
                                                 CornerRadius="{StaticResource ControlCornerRadius}"
                                                 Visibility="{x:Bind IsInUse, Mode=OneWay, Converter={StaticResource BoolToVis}}"
                                                 Background="{ThemeResource BrandAccentSoftBrush}">
@@ -604,7 +603,8 @@
                                                 <TextBlock Text="{x:Bind InUseLabel}" Foreground="{ThemeResource BrandAccentBrush}"
                                                            FontWeight="SemiBold" FontSize="13" />
                                             </StackPanel>
-                                        </Border>
+                                            </Border>
+                                        </StackPanel>
 
                                         <!-- Col 7: More Actions Flyout -->
                                         <Button Grid.Column="7" VerticalAlignment="Center" Background="Transparent"
@@ -628,19 +628,8 @@
                                                     <MenuFlyoutItem Text="{x:Bind SubscriptionTrackingLabel}" Click="OnSubscriptionTrackingClick">
                                                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xEC05;" /></MenuFlyoutItem.Icon>
                                                     </MenuFlyoutItem>
-                                                    <MenuFlyoutItem Text="{x:Bind MarkUsedLabel}" Click="OnMarkUsedClick"
-                                                                    Visibility="{x:Bind IsMarkedUsed, Converter={StaticResource InvBoolToVis}}">
-                                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE73E;" /></MenuFlyoutItem.Icon>
-                                                    </MenuFlyoutItem>
-                                                    <MenuFlyoutItem Text="{x:Bind UnmarkUsedLabel}" Click="OnUnmarkUsedClick"
-                                                                    Visibility="{x:Bind IsMarkedUsed, Converter={StaticResource BoolToVis}}">
-                                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE894;" /></MenuFlyoutItem.Icon>
-                                                    </MenuFlyoutItem>
                                                     <MenuFlyoutItem Text="{x:Bind ReauthenticateLabel}" Click="OnReauthenticateClick">
                                                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE72D;" /></MenuFlyoutItem.Icon>
-                                                    </MenuFlyoutItem>
-                                                    <MenuFlyoutItem Text="{x:Bind MarkReLoginLabel}" Click="OnMarkReLoginClick">
-                                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE7BA;" /></MenuFlyoutItem.Icon>
                                                     </MenuFlyoutItem>
                                                     <MenuFlyoutSeparator />
                                                     <MenuFlyoutItem Text="{x:Bind TotpMenuLabel, Mode=OneWay}" Click="OnAddOrManageTotpClick">
@@ -988,6 +977,10 @@
 
                                         <!-- Col 2: Action Buttons -->
                                         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                            <CheckBox Content="{x:Bind MultiplexerAvailabilityLabel}" MinWidth="0"
+                                                      IsChecked="{x:Bind MultiplexerEnabled, Mode=OneWay}"
+                                                      ToolTipService.ToolTip="{x:Bind MultiplexerAvailabilityHint}"
+                                                      Click="OnApiAvailabilityClick" />
                                             <!-- Route Selection / Cycling -->
                                             <Button Click="OnToggleRouteClick"
                                                     Visibility="{x:Bind CanToggleRoute, Converter={StaticResource BoolToVis}}"
@@ -1009,13 +1002,9 @@
                                             </Button>
 
                                             <!-- Switch Button -->
-                                            <Button Click="OnSwitchApiClick"
-                                                    IsEnabled="{x:Bind CanSwitch, Mode=OneWay}"
-                                                    Background="{ThemeResource BrandAccentBrush}" Foreground="{ThemeResource BrandOnAccentBrush}">
-                                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                                    <FontIcon Glyph="&#xE898;" FontSize="13" />
-                                                    <TextBlock Text="Switch" FontSize="12" FontWeight="SemiBold" />
-                                                </StackPanel>
+                                            <Button Click="OnSwitchApiClick" Background="Transparent" Padding="6,3"
+                                                    IsEnabled="{x:Bind CanSwitch, Mode=OneWay}">
+                                                <TextBlock Text="{x:Bind SwitchLabel}" FontSize="12" />
                                             </Button>
 
                                             <!-- More Options Menu -->

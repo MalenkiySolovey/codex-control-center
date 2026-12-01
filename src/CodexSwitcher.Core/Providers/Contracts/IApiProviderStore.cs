@@ -62,4 +62,16 @@ public interface IApiProviderStore
     void SaveAll(IEnumerable<ApiProviderProfile> profiles, ApiProviderSaveIntent intent = ApiProviderSaveIntent.NormalUpdate);
     bool Delete(Guid id);
     bool SetStatus(Guid id, ApiProviderProfileStatus status);
+    bool SetMultiplexerEnabled(Guid id, bool enabled)
+    {
+        if (GetById(id) is not { } profile) return false;
+        profile.MultiplexerEnabled = enabled;
+        Save(profile);
+        return true;
+    }
+}
+
+public interface IApiProviderProfileChanges
+{
+    event Action? ProfilesChanged;
 }

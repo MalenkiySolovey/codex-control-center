@@ -104,26 +104,25 @@ public sealed class ProfileServiceTests
     }
 
     [Fact]
-    public void MarkUsed_SetsTimestampToNow()
+    public void MultiplexerAvailability_DefaultsToEnabledForOldAndNewMetadata()
     {
         using var env = new Env();
         var p = env.Service.AddFromAuthJson(Sample.AuthJson(idToken: Sample.Jwt(sub: "s")), "X");
 
-        env.Service.MarkUsed(p.Id);
-
-        Assert.Equal(env.Clock.UtcNow, env.Registry.Find(p.Id)?.MarkedUsedAt);
+        Assert.True(p.MultiplexerEnabled);
+        Assert.True(System.Text.Json.JsonSerializer.Deserialize<ProfileMetadata>("{}")!.MultiplexerEnabled);
     }
 
     [Fact]
-    public void UnmarkUsed_ClearsTimestamp()
+    public void MultiplexerAvailability_PersistsForTheSelectedAccountOnly()
     {
         using var env = new Env();
         var p = env.Service.AddFromAuthJson(Sample.AuthJson(idToken: Sample.Jwt(sub: "s")), "X");
-        env.Service.MarkUsed(p.Id);
-
-        env.Service.UnmarkUsed(p.Id);
-
-        Assert.Null(env.Registry.Find(p.Id)?.MarkedUsedAt);
+        var other = env.Service.AddFromAuthJson(Sample.AuthJson(idToken: Sample.Jwt(sub: "other")), "Other");
+        Assert.True(env.Registry.SetMultiplexerEnabled(p.Id, false));
+        env.Service.Load();
+        Assert.False(env.Registry.Find(p.Id)!.MultiplexerEnabled);
+        Assert.True(env.Registry.Find(other.Id)!.MultiplexerEnabled);
     }
 
     [Fact]

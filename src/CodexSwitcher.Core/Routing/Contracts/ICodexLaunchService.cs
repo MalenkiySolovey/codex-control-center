@@ -1,4 +1,5 @@
 using CodexSwitcher.Core.Settings.Models;
+using CodexSwitcher.Core.Threads.Models;
 
 namespace CodexSwitcher.Core.Routing.Contracts;
 
@@ -25,4 +26,13 @@ public interface ICodexLaunchService
 public interface ICodexManagedDefaultSelection
 {
     void SetManagedDefaultProfile(Guid sessionId, Guid profileId);
+}
+
+public sealed record ManagedThreadReplacementChoices(Guid SessionId, long AdmissionRevision, IReadOnlyList<CodexThreadSummary> Threads);
+
+public interface ICodexManagedThreadReplacement
+{
+    Task<ManagedThreadReplacementChoices> ListReplacementChoicesAsync(Guid targetProfileId, CancellationToken cancellationToken);
+    Task ReplaceThreadConnectionAsync(Guid sessionId, long admissionRevision, Guid threadId, Guid targetProfileId,
+        CancellationToken cancellationToken);
 }

@@ -539,19 +539,18 @@ public sealed partial class ShellView : UserControl
         if (ItemOf(sender) is { } item) ViewModel.Accounts.ReauthenticateCommand.Execute(item);
     }
 
-    private void OnMarkReLoginClick(object sender, RoutedEventArgs e)
+    private void OnAccountAvailabilityClick(object sender, RoutedEventArgs e)
     {
-        if (ItemOf(sender) is { } item) ViewModel.Accounts.MarkNeedsReLoginCommand.Execute(item);
+        if (sender is not CheckBox checkbox || ItemOf(sender) is not { } item) return;
+        ViewModel.Accounts.SetMultiplexerAvailability(item, checkbox.IsChecked == true);
+        checkbox.IsChecked = item.MultiplexerEnabled;
     }
 
-    private void OnMarkUsedClick(object sender, RoutedEventArgs e)
+    private void OnApiAvailabilityClick(object sender, RoutedEventArgs e)
     {
-        if (ItemOf(sender) is { } item) ViewModel.Accounts.MarkUsedCommand.Execute(item);
-    }
-
-    private void OnUnmarkUsedClick(object sender, RoutedEventArgs e)
-    {
-        if (ItemOf(sender) is { } item) ViewModel.Accounts.UnmarkUsedCommand.Execute(item);
+        if (sender is not CheckBox checkbox || ApiItemOf(sender) is not { } item) return;
+        ViewModel.ApiProviders.SetMultiplexerAvailability(item, checkbox.IsChecked == true);
+        checkbox.IsChecked = item.MultiplexerEnabled;
     }
 
     private void OnAccountsReordered(object sender, DragItemsCompletedEventArgs e)

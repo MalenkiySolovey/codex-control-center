@@ -1,14 +1,26 @@
 using System.Security.Cryptography;
+using System.Text.Json;
 using Codex.RuntimeKit.AppServer;
 using Codex.RuntimeKit.Configuration;
+using Codex.RuntimeKit.Desktop.Discovery;
+using Codex.RuntimeKit.Desktop.Extensions;
 using CodexSwitcher.Core.Accounts.Models;
+using CodexSwitcher.Core.Common.Enums;
+using CodexSwitcher.Core.Providers.Contracts;
 using CodexSwitcher.Core.Providers.Models;
+using CodexSwitcher.Core.Routing.Contracts;
 using CodexSwitcher.Core.Security.Secrets;
+using CodexSwitcher.Core.Settings.Models;
+using CodexSwitcher.Core.Threads.Models;
 
 namespace CodexSwitcher.Infra.Codex.Runtime;
 
 public sealed partial class CodexLaunchService
 {
+    private readonly object _multiplexerDefaultSync = new();
+    private int _membershipRefreshPending;
+    private int _membershipRefreshRunning;
+
     /// <summary>Local access to an owned multi-provider session for a Control Center consumer.</summary>
     public CodexAppServerMultiplexer GetManagedMultiplexer(Guid sessionId)
     {
@@ -21,79 +33,174 @@ public sealed partial class CodexLaunchService
 
     public void SetManagedDefaultProfile(Guid sessionId, Guid profileId)
     {
-        GetManagedMultiplexer(sessionId).SetDefaultProfile(profileId);
+        var multiplexer = GetManagedMultiplexer(sessionId);
+        multiplexer.SetDefaultProfile(profileId, multiplexer.ReadAdmission().Revision, PersistMultiplexerDefault);
         PublishSessionsChanged();
     }
 
-    private async Task<IReadOnlyList<CodexMultiplexerProfile>> PrepareMultiplexerProfilesAsync(CodexProfileFiles initialFiles,
-        CodexProfileRevision initial, CodexIsolatedConfig initialConfiguration, CodexProfileRevisionStore store,
-        string? initialModel, CancellationToken cancellationToken)
+    public async Task<ManagedThreadReplacementChoices> ListReplacementChoicesAsync(Guid targetProfileId,
+        CancellationToken cancellationToken)
     {
-        var profiles = new List<CodexMultiplexerProfile>
+        var sessions = GetRunningSessions().Where(session => session.UseMultipleProviders).ToArray();
+        if (sessions.Length != 1)
+            throw new InvalidOperationException("Open a managed multi-provider Codex window to change an existing chat’s connection.");
+        var session = sessions[0];
+        var mux = GetManagedMultiplexer(session.Id);
+        var admission = mux.ReadAdmission();
+        if (admission.Profiles.GetValueOrDefault(targetProfileId, CodexMultiplexerAvailability.Disabled) != CodexMultiplexerAvailability.Enabled)
+            throw new InvalidOperationException("Enable the destination connection in Control Center before continuing.");
+        var recent = await mux.RequestAsync("thread/list", JsonSerializer.SerializeToElement(new { limit = 100 }),
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        var matches = new List<CodexThreadSummary>();
+        foreach (var thread in recent.GetProperty("data").EnumerateArray())
         {
-            CreateMultiplexerProfile(initialFiles, initial, initialConfiguration, store, initialModel),
-        };
-        foreach (var provider in _providerStore.GetAll().Where(item => item.Id != initial.ProfileId &&
-            item.Status == ApiProviderProfileStatus.Active))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            try
-            {
-                var model = provider.GetEffectiveSelectedModel();
-                var owner = provider.EndpointId ?? provider.Id;
-                var keyRevision = _apiKeyStore.GetApiKeyRevision(owner);
-                var policy = EffectiveToolPolicy.Resolve(provider);
-                var catalog = _catalogService.FindPublishedProfileModelCatalog(provider, policy);
-                if (string.IsNullOrWhiteSpace(model) || string.IsNullOrWhiteSpace(keyRevision) || catalog is null) continue;
+            if (!thread.TryGetProperty("id", out var id) || !id.TryGetGuid(out var threadId) ||
+                mux.FindThreadOwner(threadId) is not { } binding || binding.ProfileId == targetProfileId ||
+                mux.GetExecution(threadId) is not null) continue;
+            matches.Add(new(threadId.ToString("D"), Read("name") ?? Read("preview"),
+                Read("modelProvider"), Read("model"), ReadTime("createdAt"), ReadTime("updatedAt"), Read("cwd")));
 
-                provider.TransportOverrides?.Validate();
-                var command = new CodexCredentialCommand(_keyBrokerInstaller.EnsureInstalled(),
-                    ["--key-id", owner.ToString("D"), "--revision", keyRevision]);
-                var route = BuildProfileRoute(provider, policy, command);
-                var modelEntry = provider.ModelInventory?.Models.FirstOrDefault(item => item.Slug == model);
-                var configuration = new CodexIsolatedConfig(model, route, modelEntry?.UserOverrides ?? provider.ModelOverrides, catalog)
-                {
-                    SelectedReasoningEffort = modelEntry?.UserReasoning?.DefaultEffort,
-                    DesktopVersion = initialConfiguration.DesktopVersion,
-                };
-                var files = _paths.GetCodexProfileFiles(provider.Id, api: true);
-                files.EnsureConfiguration();
-                var revision = store.Prepare(files, configuration, owner, ProfileCredentialRevision(keyRevision),
-                    ProfileRouteRevision(route), initial.RuntimeIdentity);
-                profiles.Add(CreateMultiplexerProfile(files, revision, configuration, store, null));
-            }
-            catch (Exception exception) when (IsUnavailableMultiplexerProfile(exception))
-            {
-                PublishWarning($"The saved API connection {provider.Id:D} is unavailable for managed launches.");
-            }
+            string? Read(string key) => thread.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String
+                ? value.GetString() : null;
+            DateTimeOffset ReadTime(string key) => thread.TryGetProperty(key, out var value) && value.TryGetInt64(out var seconds) &&
+                seconds is >= 0 and <= 253402300799 ? DateTimeOffset.FromUnixTimeSeconds(seconds) : DateTimeOffset.UnixEpoch;
         }
+        return new(session.Id, admission.Revision, matches);
+    }
 
-        foreach (var account in _accountRegistry.Snapshot().Where(item => item.Id != initial.ProfileId))
+    public async Task ReplaceThreadConnectionAsync(Guid sessionId, long admissionRevision, Guid threadId, Guid targetProfileId,
+        CancellationToken cancellationToken)
+    {
+        var mux = GetManagedMultiplexer(sessionId);
+        await mux.ReplaceIdleThreadConnectionAsync(threadId, targetProfileId, admissionRevision, cancellationToken).ConfigureAwait(false);
+        PublishSessionsChanged();
+    }
+
+    private async Task AttachManagedProfilesAsync(SessionState state, CodexDesktopInstallation installation,
+        CodexAppServerMultiplexer multiplexer, CancellationToken cancellationToken)
+    {
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (account.IsActive || string.Equals(account.AuthMode, "apikey", StringComparison.OrdinalIgnoreCase) ||
-                IsChatGptProfileInUse(account.Id) || !_vault.Exists(account.Id)) continue;
-            try
-            {
-                using var accountLock = await _coordinator.LockAsync(account.Id, cancellationToken).ConfigureAwait(false);
-                var auth = _vault.LoadBlob(account.Id);
-                string fingerprint;
-                try { fingerprint = VerifyManagedAccount(account, auth); }
-                finally { CryptographicOperations.ZeroMemory(auth); }
+            var result = await new CodexDesktopManagedProfileAttachment().RunAsync(installation,
+                Path.Combine(state.Home, "user-data"), state.Presentation.ProcessId, state.Presentation.StartedAt,
+                multiplexer, ReadManagedLabels, (profile, revision) =>
+                {
+                    if (GetManagedMultiplexer(state.Presentation.Id) != multiplexer)
+                        throw new InvalidOperationException("The selected managed window has closed.");
+                    multiplexer.SetDefaultProfile(profile, revision, PersistMultiplexerDefault);
+                    PublishSessionsChanged();
+                }, cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (!result.Succeeded) PublishWarning($"Managed Codex selectors are unavailable ({result.DiagnosticCode}).");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is IOException or InvalidOperationException or UnauthorizedAccessException or
+            System.Net.WebSockets.WebSocketException or HttpRequestException)
+        {
+            PublishWarning("Managed Codex selectors were detached because the renderer could not be verified.");
+        }
+    }
 
-                var files = _paths.GetCodexProfileFiles(account.Id, api: false);
-                files.EnsureConfiguration();
-                var configuration = new CodexIsolatedConfig(null) { DesktopVersion = initialConfiguration.DesktopVersion };
-                var revision = store.Prepare(files, configuration, account.Id, ProfileCredentialRevision(fingerprint),
-                    ProfileRouteRevision(null), initial.RuntimeIdentity);
-                profiles.Add(CreateMultiplexerProfile(files, revision, configuration, store, null));
-            }
-            catch (Exception exception) when (IsUnavailableMultiplexerProfile(exception))
-            {
-                PublishWarning($"The saved ChatGPT account {account.Id:D} is unavailable for managed launches.");
-            }
+    private IReadOnlyList<CodexManagedConnectionLabel> ReadManagedLabels()
+    {
+        var profiles = new List<CodexManagedConnectionLabel>();
+        foreach (var provider in _providerStore.GetAll())
+        {
+            var available = provider.Status == ApiProviderProfileStatus.Active &&
+                !string.IsNullOrWhiteSpace(provider.GetEffectiveSelectedModel());
+            profiles.Add(new(provider.Id, provider.DisplayName, Api: true, available));
+        }
+        foreach (var account in _accountRegistry.Snapshot())
+        {
+            if (string.Equals(account.AuthMode, "apikey", StringComparison.OrdinalIgnoreCase)) continue;
+            var available = !account.IsActive && account.HealthStatus != HealthStatus.NeedsReLogin &&
+                !IsUsedByIndependentAccountSession(account.Id) && _vault.Exists(account.Id);
+            profiles.Add(new(account.Id, account.DisplayName, Api: false, available));
         }
         return profiles;
+    }
+
+    private List<CodexMultiplexerRegistration> ReadMultiplexerRegistrations(MultiplexerContext context)
+    {
+        var profiles = new List<CodexMultiplexerRegistration>();
+        foreach (var provider in _providerStore.GetAll())
+        {
+            var files = _paths.GetCodexProfileFiles(provider.Id, api: true);
+            profiles.Add(new(provider.Id, provider.MultiplexerEnabled && provider.Status != ApiProviderProfileStatus.Archived,
+                token => Task.FromResult(PrepareMultiplexerApi(files, context, token)))
+            { Files = files });
+        }
+
+        foreach (var account in _accountRegistry.Snapshot())
+        {
+            if (string.Equals(account.AuthMode, "apikey", StringComparison.OrdinalIgnoreCase)) continue;
+            var files = _paths.GetCodexProfileFiles(account.Id, api: false);
+            profiles.Add(new(account.Id, account.MultiplexerEnabled,
+                token => PrepareMultiplexerAccountAsync(files, context, token))
+            { Files = files });
+        }
+        return profiles;
+    }
+
+    private CodexMultiplexerProfile PrepareMultiplexerApi(CodexProfileFiles files, MultiplexerContext context,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (_providerStore.GetById(files.ProfileId) is not { Status: ApiProviderProfileStatus.Active, MultiplexerEnabled: true } provider)
+            throw new UnauthorizedAccessException("The selected API connection is unavailable.");
+        var owner = provider.EndpointId ?? provider.Id;
+        var keyRevision = _apiKeyStore.GetApiKeyRevision(owner);
+        var policy = EffectiveToolPolicy.Resolve(provider);
+        var catalog = _catalogService.FindPublishedProfileModelCatalog(provider, policy);
+        var launchModel = context.LaunchProfileId == files.ProfileId ? context.LaunchModel : null;
+        var model = string.IsNullOrWhiteSpace(launchModel) ? provider.GetEffectiveSelectedModel() : launchModel;
+        if (string.IsNullOrWhiteSpace(model) || string.IsNullOrWhiteSpace(keyRevision) || catalog is null)
+            throw new InvalidDataException("This API connection has no verified key or published model catalog.");
+
+        provider.TransportOverrides?.Validate();
+        var command = new CodexCredentialCommand(_keyBrokerInstaller.EnsureInstalled(),
+            ["--key-id", owner.ToString("D"), "--revision", keyRevision]);
+        var route = BuildProfileRoute(provider, policy, command);
+        var modelEntry = provider.ModelInventory?.Models.FirstOrDefault(item => item.Slug == model);
+        var configuration = new CodexIsolatedConfig(model, route, modelEntry?.UserOverrides ?? provider.ModelOverrides, catalog)
+        {
+            SelectedReasoningEffort = modelEntry?.UserReasoning?.DefaultEffort,
+            DesktopVersion = context.DesktopVersion,
+        };
+        files.EnsureConfiguration();
+        var revision = context.Store.Prepare(files, configuration, owner, ProfileCredentialRevision(keyRevision),
+            ProfileRouteRevision(route), context.RuntimeIdentity);
+        return CreateMultiplexerProfile(files, revision, configuration, context.Store, launchModel);
+    }
+
+    private async Task<CodexMultiplexerProfile> PrepareMultiplexerAccountAsync(CodexProfileFiles files, MultiplexerContext context,
+        CancellationToken cancellationToken)
+    {
+        using var accountLock = await _coordinator.LockAsync(files.ProfileId, cancellationToken).ConfigureAwait(false);
+        if (_accountRegistry.Find(files.ProfileId) is not { IsActive: false, MultiplexerEnabled: true } account ||
+            !_vault.Exists(files.ProfileId) || IsUsedByIndependentAccountSession(files.ProfileId))
+            throw new UnauthorizedAccessException("The selected ChatGPT account is unavailable.");
+
+        var auth = _vault.LoadBlob(account.Id);
+        string fingerprint;
+        try { fingerprint = VerifyManagedAccount(account, auth); }
+        finally { CryptographicOperations.ZeroMemory(auth); }
+
+        files.EnsureConfiguration();
+        var launchModel = context.LaunchProfileId == files.ProfileId ? context.LaunchModel : null;
+        var configuration = new CodexIsolatedConfig(launchModel) { DesktopVersion = context.DesktopVersion };
+        var revision = context.Store.Prepare(files, configuration, account.Id, ProfileCredentialRevision(fingerprint),
+            ProfileRouteRevision(null), context.RuntimeIdentity);
+        return CreateMultiplexerProfile(files, revision, configuration, context.Store, launchModel);
+    }
+
+    private bool IsUsedByIndependentAccountSession(Guid profileId)
+    {
+        lock (_sync)
+        {
+            return _launchingChatGptProfileIds.Contains(profileId) || _sessions.Values.Any(session =>
+                !session.Manifest.UseMultipleProviders && session.Manifest.TargetKind == CodexLaunchTargetKind.ChatGptAccount &&
+                session.Manifest.CredentialProfileId == profileId);
+        }
     }
 
     private CodexMultiplexerProfile CreateMultiplexerProfile(CodexProfileFiles files, CodexProfileRevision initial,
@@ -104,8 +211,84 @@ public sealed partial class CodexLaunchService
             BindAuthorizationAsync = configuration.Provider is null ? BindManagedChatGptAsync : null,
         };
 
-    private static bool IsUnavailableMultiplexerProfile(Exception exception) => exception is IOException or InvalidDataException
-        or UnauthorizedAccessException or CryptographicException or InvalidOperationException;
+    private string MultiplexerDefaultPath => Path.Combine(_paths.ManagedWorkspaceDir, ".ccc-default-connection.json");
+
+    private Guid? ReadMultiplexerDefault(Guid launchProfileId, IReadOnlyList<CodexMultiplexerRegistration> profiles)
+    {
+        lock (_multiplexerDefaultSync)
+        {
+            CodexProfileFiles.ValidateLocalPath(MultiplexerDefaultPath);
+            Guid? selected = launchProfileId;
+            if (_fs.FileExists(MultiplexerDefaultPath))
+            {
+                var stored = JsonSerializer.Deserialize<SavedMultiplexerDefault>(_fs.ReadAllText(MultiplexerDefaultPath));
+                if (stored is not { Version: 1 } || stored.ProfileId == Guid.Empty)
+                    throw new InvalidDataException("The saved managed Codex default is invalid.");
+                selected = stored.ProfileId;
+            }
+            return selected is { } id && profiles.Any(profile => profile.ProfileId == id && profile.Enabled)
+                ? id : null;
+        }
+    }
+
+    private void PersistMultiplexerDefault(Guid? profileId)
+    {
+        lock (_multiplexerDefaultSync)
+        {
+            CodexProfileFiles.ValidateLocalPath(MultiplexerDefaultPath);
+            _fs.WriteAllTextAtomic(MultiplexerDefaultPath, JsonSerializer.Serialize(new SavedMultiplexerDefault(1, profileId)));
+        }
+    }
+
+    private void OnMultiplexerProfilesChanged()
+    {
+        Interlocked.Exchange(ref _membershipRefreshPending, 1);
+        StartMultiplexerMembershipRefresh();
+    }
+
+    private void StartMultiplexerMembershipRefresh()
+    {
+        if (Interlocked.CompareExchange(ref _membershipRefreshRunning, 1, 0) != 0) return;
+        _ = Task.Run(RefreshMultiplexerMembershipAsync);
+    }
+
+    private async Task RefreshMultiplexerMembershipAsync()
+    {
+        try
+        {
+            while (Interlocked.Exchange(ref _membershipRefreshPending, 0) != 0)
+            {
+                SessionState[] sessions;
+                lock (_sync) sessions = _sessions.Values.Where(session => session.MultiplexerContext is not null).ToArray();
+                foreach (var session in sessions)
+                {
+                    if (session.Backend?.Multiplexer is not { } multiplexer || session.MultiplexerContext is not { } context)
+                        continue;
+                    var revision = multiplexer.ReadAdmission().Revision;
+                    try
+                    {
+                        await multiplexer.UpdateAdmissionAsync(revision, ReadMultiplexerRegistrations(context),
+                            PersistMultiplexerDefault).ConfigureAwait(false);
+                    }
+                    catch (CodexMultiplexerException) when (multiplexer.ReadAdmission().Revision != revision)
+                    {
+                        Interlocked.Exchange(ref _membershipRefreshPending, 1);
+                    }
+                    catch (Exception exception) when (exception is ObjectDisposedException or OperationCanceledException) { }
+                    catch (Exception exception) when (exception is IOException or InvalidOperationException or UnauthorizedAccessException)
+                    {
+                        PublishWarning("The saved connection list could not be applied to managed Codex.");
+                    }
+                }
+                if (sessions.Length != 0) PublishSessionsChanged();
+            }
+        }
+        finally
+        {
+            Volatile.Write(ref _membershipRefreshRunning, 0);
+            if (Volatile.Read(ref _membershipRefreshPending) != 0) StartMultiplexerMembershipRefresh();
+        }
+    }
 
     private static string VerifyManagedAccount(ProfileMetadata account, byte[] authorization)
     {
@@ -118,4 +301,9 @@ public sealed partial class CodexLaunchService
             throw new UnauthorizedAccessException("The saved ChatGPT authorization does not match the selected account.");
         return Fingerprint.Compute(authorization);
     }
+
+    private sealed record MultiplexerContext(CodexProfileRevisionStore Store, Version DesktopVersion, string RuntimeIdentity,
+        Guid LaunchProfileId, string? LaunchModel);
+
+    private sealed record SavedMultiplexerDefault(int Version, Guid? ProfileId);
 }
