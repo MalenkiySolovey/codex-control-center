@@ -61,7 +61,7 @@ public sealed class CodexDesktopBalanceController(ICodexLaunchService launchServ
         foreach (var (session, attached) in _attachments.ToArray())
             if (!pending.TryGetValue(session, out var current) || current?.Key != attached.Scope)
                 await DetachAsync(session).ConfigureAwait(false);
-        _billing.Retain(pending.Values.OfType<ApiScope>().Select(binding => binding.Key.Profile).ToHashSet());
+        _billing.Retain(pending.Values.OfType<ApiScope>().Select(binding => binding.Key.ProfileId).ToHashSet());
 
         if (sessions.Length == 0)
         {
@@ -74,8 +74,7 @@ public sealed class CodexDesktopBalanceController(ICodexLaunchService launchServ
         string? failure = null;
         foreach (var session in sessions)
         {
-            if (pending.GetValueOrDefault(session.Id) is not { } scope) continue;
-            var result = await PresentAsync(session, owned.GetManagedMultiplexer(session.Id), scope, token).ConfigureAwait(false);
+            var result = await PresentAsync(session, owned.GetManagedMultiplexer(session.Id), token).ConfigureAwait(false);
             if (result is null)
             {
                 if (_attachments[session.Id].Attachment.IsNativeActive) native++;
@@ -88,10 +87,16 @@ public sealed class CodexDesktopBalanceController(ICodexLaunchService launchServ
             : Strings.Current.CodexDesktopBalanceStatusNativeWatching(native, fallback, sessions.Length - native - fallback));
     }
 
-    private async Task<string?> PresentAsync(CodexLaunchSession session, CodexAppServerMultiplexer mux, ApiScope scope,
-        CancellationToken token)
+    private async Task<string?> PresentAsync(CodexLaunchSession session, CodexAppServerMultiplexer mux, CancellationToken token)
     {
         var loc = Strings.Current;
+        var admission = mux.ReadAdmission();
+        var desktop = mux.GetDesktopStatus();
+        if (admission.DefaultProfileId is not { } profileId || desktop is not { Initialized: true, ConnectionId: { } connection } ||
+            mux.GetProfileFiles(profileId)?.CatalogPath is null ||
+            providerStore.GetById(profileId) is not { Status: ApiProviderProfileStatus.Active, MultiplexerEnabled: true })
+            return loc.CodexDesktopBalanceStatusNoApiRoute;
+
         if (session.CodexHomePath is not { } codeHome) return loc.CodexDesktopBalanceStatusInvalidProfile;
         _attachments.TryGetValue(session.Id, out var current);
         var installation = current?.Attachment.Installation ?? Discovery.FindForProcess(session.ProcessId, session.StartedAt, StoreVerifier);
@@ -105,7 +110,15 @@ public sealed class CodexDesktopBalanceController(ICodexLaunchService launchServ
         if (CodexDesktopRendererVerifier.SelectMainRenderer(targets, endpoint.Port).Target is not { } target)
             return loc.CodexDesktopBalanceStatusWaitingForRenderer;
 
-        if (current is null || !current.Attachment.Matches(endpoint, target, currentPreference: true))
+        await mux.RefreshDefaultApiUsageAsync(connection, admission.Revision, profileId, token).ConfigureAwait(false);
+        if (GetScope(mux) is not { } scope || scope.Key.ConnectionId != connection ||
+            scope.Key.AdmissionRevision != admission.Revision || scope.Key.ProfileId != profileId)
+        {
+            await DetachAsync(session.Id).ConfigureAwait(false);
+            return loc.CodexDesktopBalanceStatusNoApiRoute;
+        }
+
+        if (current is null || current.Scope != scope.Key || !current.Attachment.Matches(endpoint, target, currentPreference: true))
         {
             await DetachAsync(session.Id).ConfigureAwait(false);
             var attached = await Transport.AttachToManagedEditorAsync(endpoint, targets, token).ConfigureAwait(false);
@@ -117,7 +130,7 @@ public sealed class CodexDesktopBalanceController(ICodexLaunchService launchServ
 
         _billing.Schedule(scope.Provider, scope.CredentialRevision, token);
         var russian = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ru";
-        var result = await current.Attachment.PresentAsync(surface =>
+        var result = await current.Attachment.PresentManagedAsync(scope.Key, surface =>
         {
             if (GetScope(mux) is not { } fresh || fresh.Key != scope.Key) return null;
             var presentation = CodexDesktopBalancePresentationMapper.Create(new ActiveTarget.Api(fresh.Provider),
@@ -141,24 +154,17 @@ public sealed class CodexDesktopBalanceController(ICodexLaunchService launchServ
 
     private ApiScope? GetScope(CodexAppServerMultiplexer mux)
     {
-        var admission = mux.ReadAdmission();
-        var desktop = mux.GetDesktopStatus();
-        if (admission.DefaultProfileId is not { } id || !desktop.Initialized || desktop.ConnectionId is not { } connection ||
-            admission.Profiles.GetValueOrDefault(id) != CodexMultiplexerAvailability.Enabled ||
-            mux.GetProfileFiles(id)?.CatalogPath is null ||
-            mux.ReadRevisionStatus(id) is not
-            { State: CodexProfileRevisionState.Current or CodexProfileRevisionState.Pending, Applied: var revision } ||
-            !mux.GetWorkers().Any(worker => worker.ProfileId == id && worker.Connected && worker.RevisionId == revision.RevisionId) ||
-            providerStore.GetById(id) is not { Status: ApiProviderProfileStatus.Active, MultiplexerEnabled: true } provider)
+        if (mux.ReadDefaultApiUsageBinding() is not { } binding ||
+            providerStore.GetById(binding.Scope.ProfileId) is not { Status: ApiProviderProfileStatus.Active, MultiplexerEnabled: true } provider)
             return null;
 
         var owner = provider.EndpointId ?? provider.Id;
         var current = apiKeyStore.GetApiKeyRevision(owner);
-        if (owner != revision.CredentialReference || string.IsNullOrWhiteSpace(current) ||
-            CodexProfileRevisionStore.Hash(Encoding.UTF8.GetBytes(current)) != revision.CredentialRevision ||
-            mux.ReadAdmission().Revision != admission.Revision)
+        if (owner != binding.CredentialReference || string.IsNullOrWhiteSpace(current) ||
+            CodexProfileRevisionStore.Hash(Encoding.UTF8.GetBytes(current)) != binding.CredentialRevision ||
+            mux.ReadDefaultApiUsageBinding() != binding)
             return null;
-        return new(new(connection, admission.Revision, id, revision.RevisionId), provider, current);
+        return new(binding.Scope, provider, current);
     }
 
     private static string? Describe(CodexDesktopUsageResult result) => result switch
@@ -188,7 +194,6 @@ public sealed class CodexDesktopBalanceController(ICodexLaunchService launchServ
         catch { }
     }
 
-    private sealed record ScopeKey(Guid Connection, long Admission, Guid Profile, string Revision);
-    private sealed record ApiScope(ScopeKey Key, ApiProviderProfile Provider, string CredentialRevision);
-    private sealed record PresentationAttachment(ScopeKey Scope, CodexDesktopUsageAttachment Attachment);
+    private sealed record ApiScope(CodexDesktopUsageScope Key, ApiProviderProfile Provider, string CredentialRevision);
+    private sealed record PresentationAttachment(CodexDesktopUsageScope Scope, CodexDesktopUsageAttachment Attachment);
 }

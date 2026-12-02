@@ -155,6 +155,7 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
 
     /// <summary>
     /// Rebuilds the provider cards list with updated active routing indicators and model caches.
+    /// Cached billing needs separate credential verification; enumeration only checks key presence.
     /// </summary>
     public void Rebuild(ActiveTarget? activeTarget, bool isRoutingActiveToApi)
     {
@@ -181,12 +182,11 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
             var desc = _catalogService.GetDescriptor(prof.CatalogProviderId);
             var credentialOwnerId = prof.EndpointId ?? prof.Id;
             bool hasSecret = _secretStore.HasApiKey(credentialOwnerId);
-            var credentialRevision = hasSecret ? _secretStore.GetApiKeyRevision(credentialOwnerId) : null;
             bool isTargetActive = isRoutingActiveToApi && activeTarget is ActiveTarget.Api a && a.Profile.Id == prof.Id;
 
             if (existingMap.TryGetValue(prof.Id, out var existing))
             {
-                existing.UpdateProfile(prof, desc, hasSecret, isTargetActive, credentialRevision);
+                existing.UpdateProfile(prof, desc, hasSecret, isTargetActive, credentialRevision: null);
                 var routeKey = !string.IsNullOrWhiteSpace(prof.SelectedRouteId) ? prof.SelectedRouteId : prof.BaseUrl;
                 if (_modelCache.TryGetModels(prof.Id, routeKey, 1, out var cachedModels) && cachedModels.Count > 0)
                 {
@@ -200,7 +200,7 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
             }
             else
             {
-                var vm = new ApiProviderItemViewModel(prof, desc, hasSecret, isTargetActive, credentialRevision);
+                var vm = new ApiProviderItemViewModel(prof, desc, hasSecret, isTargetActive);
                 var routeKey = !string.IsNullOrWhiteSpace(prof.SelectedRouteId) ? prof.SelectedRouteId : prof.BaseUrl;
                 if (_modelCache.TryGetModels(prof.Id, routeKey, 1, out var cachedModels) && cachedModels.Count > 0)
                 {

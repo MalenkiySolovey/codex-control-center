@@ -127,6 +127,26 @@ public sealed class ApiProviderBillingPresentationTests
         Assert.Contains("another profile", card.BillingDiagnostic);
     }
 
+    [Theory]
+    [InlineData(true, null)]
+    [InlineData(false, "revision-1")]
+    public void UnverifiedCredentialCannotExposePersistedBilling(bool hasKey, string? revision)
+    {
+        var snapshot = Snapshot(
+            [Metric("balance-usd", ProviderMetricKind.AvailableBalance, 3m,
+                ProviderMetricScope.Account, ProviderMetricUnit.Currency("USD"))],
+            ProviderBillingStatus.Live, ProviderMetricAvailability.Live, ProviderMetricAvailability.Unknown);
+        var profile = Profile(snapshot with
+        {
+            CredentialRevision = revision,
+        });
+
+        var card = new ApiProviderItemViewModel(profile, null, hasSecret: hasKey, credentialRevision: revision);
+
+        Assert.Equal("Unknown", card.BalanceSummary);
+        Assert.DoesNotContain("3 USD", card.UsageSummary);
+    }
+
     private static ApiProviderProfile Profile(ProviderBillingSnapshot snapshot)
     {
         var profile = new ApiProviderProfile

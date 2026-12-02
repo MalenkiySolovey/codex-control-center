@@ -22,6 +22,7 @@ using CodexSwitcher.Infra.Common.Paths;
 using CodexSwitcher.Infra.Common.Storage;
 using CodexSwitcher.Infra.Providers.Secrets;
 using CodexSwitcher.Infra.Providers.Storage;
+using Llm.ProviderKit.Inspection;
 using Microsoft.UI.Xaml.Controls;
 
 namespace CodexSwitcher.Core.Tests;
@@ -295,6 +296,97 @@ public sealed class ApiProvidersViewModelSelectionTests
         Assert.True(card.CanSelectModel);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CardsAndAvailabilityTogglesDoNotReadCredentials(bool allEnabled)
+    {
+        using var temp = new TempDir();
+        var fs = new PhysicalFileSystem();
+        var paths = new AppPaths(temp.Root, Path.Combine(temp.Root, ".codex"));
+        paths.EnsureDirectories();
+        var secrets = new FakeApiKeySecretStore();
+        var store = new ApiProviderStore(fs, paths.ApiProvidersPath, secrets);
+        var profiles = Enumerable.Range(0, 300).Select(index =>
+        {
+            var profile = CreateProfile();
+            profile.EndpointId = Guid.NewGuid();
+            profile.MultiplexerEnabled = allEnabled || index % 2 == 0;
+            profile.LastBillingSnapshot = BillingFor(profile);
+            return profile;
+        }).ToArray();
+        store.SaveAll(profiles);
+        var inspector = new RecordingProviderInspection();
+        using var viewModel = CreateViewModel(temp.Root, fs, paths, store, new FakeProviderDialogService(),
+            new RecordingTargetSwitchService(store), apiKeyStore: secrets, inspection: inspector);
+
+        viewModel.Rebuild(null, isRoutingActiveToApi: false);
+        Assert.Equal(300, viewModel.Items.Count);
+        Assert.Equal(allEnabled ? 300 : 150, viewModel.Items.Count(item => item.MultiplexerEnabled));
+        Assert.All(viewModel.Items, item =>
+        {
+            Assert.True(item.HasSecret);
+            Assert.Equal("Unknown", item.BalanceSummary);
+        });
+        var changed = viewModel.Items.Single(item => item.Id == profiles[0].Id);
+        var events = 0;
+        store.ProfilesChanged += () => events++;
+        foreach (var enabled in new[] { false, true, false })
+        {
+            viewModel.SetMultiplexerAvailability(changed, enabled);
+            Assert.Equal(enabled, changed.MultiplexerEnabled);
+        }
+        Assert.Equal(3, events);
+        var saved = new ApiProviderStore(fs, paths.ApiProvidersPath).ReadAllReadOnly();
+        Assert.Equal(allEnabled ? 299 : 149, saved.Count(profile => profile.MultiplexerEnabled));
+        Assert.False(saved.Single(profile => profile.Id == changed.Id).MultiplexerEnabled);
+
+        viewModel.Rebuild(null, isRoutingActiveToApi: false);
+        Assert.Same(changed, viewModel.Items.Single(item => item.Id == changed.Id));
+        Assert.Empty(secrets.RevisionReads);
+        Assert.Empty(secrets.KeyReads);
+        Assert.Empty(inspector.ProfileIds);
+
+        await viewModel.RefreshBillingAsync(changed);
+        Assert.Equal(changed.Id, Assert.Single(inspector.ProfileIds));
+        Assert.Equal(profiles[0].EndpointId!.Value, Assert.Single(secrets.RevisionReads));
+        Assert.Empty(secrets.KeyReads);
+        Assert.Contains("13 USD", changed.BalanceSummary);
+
+        secrets.Revision = "rotated-revision";
+        viewModel.Rebuild(null, isRoutingActiveToApi: false);
+        Assert.Equal("Unknown", changed.BalanceSummary);
+        Assert.Single(secrets.RevisionReads);
+        await viewModel.RefreshBillingAsync(changed);
+        Assert.Equal("Unknown", changed.BalanceSummary);
+        Assert.Equal(profiles[0].EndpointId!.Value, secrets.RevisionReads[1]);
+        Assert.Empty(secrets.KeyReads);
+    }
+
+    private static ProviderBillingSnapshot BillingFor(ApiProviderProfile profile)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return new ProviderBillingSnapshot
+        {
+            ProfileId = profile.Id,
+            ProviderId = profile.CatalogProviderId,
+            BaseUrl = profile.BaseUrl,
+            RouteId = profile.SelectedRouteId,
+            CredentialOwnerId = profile.EndpointId,
+            CredentialRevision = FakeApiKeySecretStore.InitialRevision,
+            Status = ProviderBillingStatus.Live,
+            BalanceAvailability = ProviderMetricAvailability.Live,
+            ObservedAt = now,
+            LastAttemptAt = now,
+            Metrics = [new ProviderMetric
+            {
+                Id = "fixture-account-balance", Kind = ProviderMetricKind.AvailableBalance,
+                Scope = ProviderMetricScope.Account, Unit = ProviderMetricUnit.Currency("USD"),
+                Availability = ProviderMetricAvailability.Live, Value = 13m, ObservedAt = now,
+            }],
+        };
+    }
+
     private static ApiProvidersViewModel CreateViewModel(
         string root,
         IFileSystem fs,
@@ -302,17 +394,18 @@ public sealed class ApiProvidersViewModelSelectionTests
         IApiProviderStore providerStore,
         IProviderDialogService dialog,
         ICodexTargetSwitchService switchService,
-        IApiModelInventoryRefreshService? modelRefreshService = null)
+        IApiModelInventoryRefreshService? modelRefreshService = null,
+        IApiKeySecretStore? apiKeyStore = null,
+        IProviderInspectionService? inspection = null)
     {
         var clock = new FakeClock();
-        var apiKeyStore = new FakeApiKeySecretStore();
         var profileStore = new ProfileStore(fs, paths.ProfilesPath);
         var accountRegistry = new AccountRegistry(profileStore, clock, new FakeAudit());
 
         return new ApiProvidersViewModel(
             providerStore,
             modelRefreshService ?? new NoopModelRefreshService(),
-            apiKeyStore,
+            apiKeyStore ?? new FakeApiKeySecretStore(),
             switchService,
             new FakeProviderCatalogService(),
             new ProviderModelCache(),
@@ -322,7 +415,7 @@ public sealed class ApiProvidersViewModelSelectionTests
             new AppSettings { AlwaysConfirmSwitch = false },
             new AppNotificationService(),
             new AppBusyService(),
-            dispatcher: ImmediateUiDispatcher.Instance);
+            dispatcher: ImmediateUiDispatcher.Instance, providerInspectionService: inspection);
     }
 
     private static ApiProviderProfile CreateProfile(Guid? profileId = null)
@@ -386,12 +479,40 @@ public sealed class ApiProvidersViewModelSelectionTests
 
     private sealed class FakeApiKeySecretStore : IApiKeySecretStore
     {
+        public const string InitialRevision = "synthetic-revision";
+        public string Revision { get; set; } = InitialRevision;
+        public List<Guid> KeyReads { get; } = [];
+        public List<Guid> RevisionReads { get; } = [];
         public bool HasApiKey(Guid profileId) => true;
         public void SaveApiKey(Guid profileId, string apiKey) { }
-        public string? GetApiKey(Guid profileId) => null;
-        public string? GetApiKeyRevision(Guid profileId) => "synthetic-revision";
+        public string? GetApiKey(Guid profileId)
+        {
+            KeyReads.Add(profileId);
+            return null;
+        }
+
+        public string GetApiKeyRevision(Guid profileId)
+        {
+            RevisionReads.Add(profileId);
+            return Revision;
+        }
+
         public bool DeleteApiKey(Guid profileId) => false;
         public void CloneApiKey(Guid sourceProfileId, Guid targetProfileId) { }
+    }
+
+    private sealed class RecordingProviderInspection : IProviderInspectionService
+    {
+        public List<Guid> ProfileIds { get; } = [];
+
+        public Task<ApiProviderSnapshot> DiscoverModelsAsync(Guid providerProfileId, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<ApiProviderSnapshot> InspectAsync(Guid providerProfileId, CancellationToken cancellationToken = default)
+        {
+            ProfileIds.Add(providerProfileId);
+            return Task.FromResult(new ApiProviderSnapshot());
+        }
     }
 
     private sealed class NoopModelRefreshService : IApiModelInventoryRefreshService

@@ -347,7 +347,8 @@ public sealed partial class ApiProviderItemViewModel : ObservableObject
 
     public void ApplyBillingSnapshot(ProviderBillingSnapshot? snapshot, bool fromCache)
     {
-        if (snapshot is null)
+        var needsVerification = HasSecret && string.IsNullOrWhiteSpace(_billingCredentialRevision);
+        if (snapshot is null || !HasSecret || needsVerification)
         {
             var hasCatalogRecipe = Descriptor?.Capabilities?.Balance?.Status == CapabilityStatus.Supported ||
                                    Descriptor?.Capabilities?.Usage?.Status == CapabilityStatus.Supported;
@@ -359,9 +360,11 @@ public sealed partial class ApiProviderItemViewModel : ObservableObject
             UsageSummary = Descriptor?.Capabilities?.Usage?.Status == CapabilityStatus.Unsupported
                 ? "Not supported"
                 : "Unknown";
-            BillingDiagnostic = hasCatalogRecipe
-                ? "A billing recipe is available. Refresh balance & usage to inspect it."
-                : "No supported billing endpoint was detected.";
+            BillingDiagnostic = snapshot is not null && needsVerification
+                ? Loc.ApiBillingVerificationRequired
+                : hasCatalogRecipe
+                    ? "A billing recipe is available. Refresh balance & usage to inspect it."
+                    : "No supported billing endpoint was detected.";
             return;
         }
 

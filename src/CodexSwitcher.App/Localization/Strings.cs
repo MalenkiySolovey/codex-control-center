@@ -528,6 +528,8 @@ public sealed class Strings
         "Control Center generates this catalog from the model inventory. Make changes in the connection editor.");
     public string ProfileFilesFailed => R("Не удалось открыть файл профиля. Проверьте путь и права доступа.",
         "Could not open the profile file. Check its path and permissions.");
+    public string ApiBillingVerificationRequired => R("Обновите баланс и расход, чтобы проверить сохранённые данные для текущего ключа.",
+        "Refresh balance and usage to verify the saved values for the current key.");
     public string ProfileConfigWaiting => R("Ожидает применения в запущенной сессии.", "Waiting to apply in the running session.");
     public string ProfileConfigInvalid => R("Изменения не прошли проверку. Действует предыдущая ревизия.", "Validation failed. The previous revision is active.");
     public string ProfileConfigBindingChanged => R("Изменилась авторизация или маршрут этого подключения.", "The authorization or route for this connection changed.");

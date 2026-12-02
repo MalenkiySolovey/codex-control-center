@@ -144,7 +144,9 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                 .Select(session =>
                 {
                     var multiplexer = session.Backend?.Multiplexer;
-                    var revisionStatus = multiplexer?.GetRevision(multiplexer.DefaultProfileId) ?? session.Revisions?.Status;
+                    var revisionStatus = multiplexer is null
+                        ? session.Revisions?.Status
+                        : multiplexer.ReadDefaultRevisionStatus();
                     if (revisionStatus is not { } status) return session.Presentation;
                     return session.Presentation with
                     {
@@ -509,7 +511,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             // Persist recovery metadata before placing a plaintext OAuth copy in an
             // isolated CODEX_HOME. The false marker proves startup can safely recover
             // this home if the app exits before it records start intent.
-            _fs.WriteAllTextAtomic(GetManifestPath(home), manifest.Serialize());
+            await PersistLaunchManifestAsync(home, manifest, cancellationToken).ConfigureAwait(false);
             if (authJson is not null && backend is null)
             {
                 CodexRuntimeAuthFile.Apply(home, authJson, _fs);
@@ -523,7 +525,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             }
 
             manifest.ProcessStartMayHaveBeenIssued = true;
-            _fs.WriteAllTextAtomic(GetManifestPath(home), manifest.Serialize());
+            await PersistLaunchManifestAsync(home, manifest, cancellationToken).ConfigureAwait(false);
             using (await _processRegistry.AcquireProcessLifecycleLeaseAsync(cancellationToken).ConfigureAwait(false))
             {
                 startedProcess = CodexProcessLauncher.Start(new CodexProcessLaunchOptions(
@@ -539,7 +541,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             }
             manifest.ProcessId = startedProcess.Id;
             manifest.ProcessExecutablePath = CodexProcessLifecycle.TryGetExecutablePath(startedProcess);
-            _fs.WriteAllTextAtomic(GetManifestPath(home), manifest.Serialize());
+            await PersistLaunchManifestAsync(home, manifest, CancellationToken.None).ConfigureAwait(false);
             manifest.ProcessStartedAt = CodexProcessLifecycle.TryGetStartTime(startedProcess)
                 ?? throw new InvalidOperationException("Switchboard could not verify the started Codex process timestamp; the isolated session was rolled back.");
             var presentation = ToSession(manifest, home);
@@ -549,7 +551,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             state.MultiplexerContext = multiplexerContext;
             backend?.BindDesktop(startedProcess);
 
-            _fs.WriteAllTextAtomic(GetManifestPath(home), manifest.Serialize());
+            await PersistLaunchManifestAsync(home, manifest, CancellationToken.None).ConfigureAwait(false);
             lock (_sync)
             {
                 _sessions.Add(sessionId, state);
@@ -607,7 +609,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                     manifest.ProcessStartedAt = CodexProcessLifecycle.TryGetStartTime(startedProcess) ?? manifest.ProcessStartedAt;
                     try
                     {
-                        _fs.WriteAllTextAtomic(GetManifestPath(home), manifest.Serialize());
+                        await PersistLaunchManifestAsync(home, manifest, CancellationToken.None).ConfigureAwait(false);
                     }
                     catch
                     {
@@ -1277,6 +1279,37 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
     }
 
     private static string GetManifestPath(string home) => Path.Combine(home, ManifestFileName);
+
+    private Task PersistLaunchManifestAsync(string home, LaunchManifest manifest, CancellationToken cancellationToken)
+    {
+        var path = GetManifestPath(home);
+        var content = manifest.Serialize();
+        return WriteLaunchManifestWithContentionRetryAsync(() => _fs.WriteAllTextAtomic(path, content), cancellationToken);
+    }
+
+    internal static async Task WriteLaunchManifestWithContentionRetryAsync(Action write, CancellationToken cancellationToken)
+    {
+        const int accessDenied = unchecked((int)0x80070005);
+        const int sharingViolation = unchecked((int)0x80070020);
+        const int lockViolation = unchecked((int)0x80070021);
+
+        for (var attempt = 0; ; attempt++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                write();
+                return;
+            }
+            catch (Exception error) when (OperatingSystem.IsWindows() && attempt < 4 &&
+                error is (UnauthorizedAccessException or IOException) &&
+                error.HResult is accessDenied or sharingViolation or lockViolation)
+            {
+                // Windows can refuse move-replace while the exit supervisor reads the old file, even with delete sharing.
+                await Task.Delay(20 << attempt, cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
 
     private static void ValidateProfile(CodexLaunchProfile profile)
     {
