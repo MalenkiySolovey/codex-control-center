@@ -4,9 +4,9 @@
     "net10.0-windows10.0.19041": {
       "Codex.RuntimeKit": {
         "type": "Direct",
-        "requested": "[0.1.0-preview.21, )",
-        "resolved": "0.1.0-preview.21",
-        "contentHash": "yfeWuYC8POBXfhks9fD/2yj6eqfQ8NE0m0HqkgR1hIoUbu8mGpbQJ9osV5JLlQ1CtarCRut0wSWf4famvyzQLQ==",
+        "requested": "[0.1.0-preview.22, )",
+        "resolved": "0.1.0-preview.22",
+        "contentHash": "Hy8cE13XFvUsiqzhJM2ccSS17tUYYwhofUgMH9tLFFZ54ltjHG/DHpRQDrXlR8WYjhZkflCVWdKuGoZLtTWceg==",
         "dependencies": {
           "Esprima": "3.0.6",
           "Tomlyn": "2.10.1"
@@ -492,7 +492,7 @@
         "type": "Project",
         "dependencies": {
           "ChatGpt.Accounts": "[0.1.0-preview.3, )",
-          "Codex.RuntimeKit": "[0.1.0-preview.21, )",
+          "Codex.RuntimeKit": "[0.1.0-preview.22, )",
           "Credential.VaultKit": "[0.1.0-preview.1, )",
           "Llm.ProviderKit": "[0.1.0-preview.8, )"
         }
@@ -500,7 +500,7 @@
       "codexswitcher.infra": {
         "type": "Project",
         "dependencies": {
-          "Codex.RuntimeKit": "[0.1.0-preview.21, )",
+          "Codex.RuntimeKit": "[0.1.0-preview.22, )",
           "CodexSwitcher.Core": "[1.0.0, )",
           "Credential.VaultKit": "[0.1.0-preview.1, )",
           "Llm.ProviderKit": "[0.1.0-preview.8, )"

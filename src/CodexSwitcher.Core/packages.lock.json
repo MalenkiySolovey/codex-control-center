@@ -10,9 +10,9 @@
       },
       "Codex.RuntimeKit": {
         "type": "Direct",
-        "requested": "[0.1.0-preview.21, )",
-        "resolved": "0.1.0-preview.21",
-        "contentHash": "yfeWuYC8POBXfhks9fD/2yj6eqfQ8NE0m0HqkgR1hIoUbu8mGpbQJ9osV5JLlQ1CtarCRut0wSWf4famvyzQLQ==",
+        "requested": "[0.1.0-preview.22, )",
+        "resolved": "0.1.0-preview.22",
+        "contentHash": "Hy8cE13XFvUsiqzhJM2ccSS17tUYYwhofUgMH9tLFFZ54ltjHG/DHpRQDrXlR8WYjhZkflCVWdKuGoZLtTWceg==",
         "dependencies": {
           "Esprima": "3.0.6",
           "Tomlyn": "2.10.1"
