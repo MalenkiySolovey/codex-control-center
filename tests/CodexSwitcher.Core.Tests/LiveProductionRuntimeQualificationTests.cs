@@ -16,6 +16,13 @@ using Xunit.Abstractions;
 
 namespace CodexSwitcher.Core.Tests;
 
+// The installed CLI startup checks must not compete with the parallel offline tests.
+[CollectionDefinition(nameof(LiveProductionRuntimeQualification), DisableParallelization = true)]
+public sealed class LiveProductionRuntimeQualification
+{
+}
+
+[Collection(nameof(LiveProductionRuntimeQualification))]
 public sealed class LiveProductionRuntimeQualificationTests
 {
     private readonly ITestOutputHelper _output;
