@@ -442,7 +442,12 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                 var workspace = new CodexManagedWorkspace(_paths.ManagedWorkspaceDir);
                 _fs.CreateDirectory(workspace.RootDirectory);
                 WindowsSecretDirectory.RestrictToCurrentUser(workspace.RootDirectory);
-                var workerDirectory = Path.Combine(home, "worker");
+                // Native workers append per-connection and generation directories. Keep their Windows
+                // SQLite temporary files out of the longer composite Desktop launch-home path.
+                var workerDirectory = Path.Combine(_paths.TempRoot, "workers", profile.Id.ToString("N"));
+                CodexProfileFiles.ValidateLocalPath(workerDirectory);
+                _fs.CreateDirectory(workerDirectory);
+                WindowsSecretDirectory.RestrictToCurrentUser(workerDirectory);
                 var observer = new CodexAppServerProcessLifecycleObserverAdapter(_processRegistry);
                 if (profile.UseMultipleProviders)
                 {
