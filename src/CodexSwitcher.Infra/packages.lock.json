@@ -6,7 +6,7 @@
         "type": "Direct",
         "requested": "[0.1.0-preview.23, )",
         "resolved": "0.1.0-preview.23",
-        "contentHash": "9+27xIIpmI56xu6TqsgH4nXwXCtTKSgaVxIHzUiNwE5QYjfwHGW2/mWCWxeFeD9+v6VEIifPy55mgasFl63GYA==",
+        "contentHash": "TYUPN8RZLiO9Pk78uDCFOLLlKHQTW2g7gACeSquqclqL/gKLOGnQO22YcjQIW4dojvNeTYvLmsBEqwxufeHMJg==",
         "dependencies": {
           "Esprima": "3.0.6",
           "Tomlyn": "2.10.1"
@@ -26,7 +26,7 @@
         "type": "Direct",
         "requested": "[0.1.0-preview.9, )",
         "resolved": "0.1.0-preview.9",
-        "contentHash": "CFvP8WUU88PNBqVlKYHpLO6amRqoc98KI02vFmLTQyq34rfd/M+uG29arE/4ZXorMU4QEs4XhImm4cYFN826yQ=="
+        "contentHash": "KY0RvcgZzABXlnWuoEHQJ8A75lu0banToDJp7UU4lyF/hKhW767uD2Vzb9Po9BoxIC2g0MD4n3lNgfX6bYE73Q=="
       },
       "Esprima": {
         "type": "Transitive",
