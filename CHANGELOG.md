@@ -1,9 +1,27 @@
 # Changelog
 
-All notable changes to **Codex Switchboard** will be documented in this file.
+This file records changes to **Codex Control Center** and the inherited Codex Switchboard history.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+---
+
+## [Unreleased]
+
+Control Center's first stable release is planned as `1.0.0`. The inherited `v0.3.0` tag records the Switchboard source history.
+
+### Managed Codex and connections
+
+- Added managed Desktop workspaces with a default for new drafts, per-chat connections, and availability controls for account and API profiles.
+- Added consented transfers of compatible idle chats with a single logical chat, accessible history, and recovery of the original. Provider-bound resources and context can limit transfers.
+- Kept native ChatGPT account switching as a confirmed restart. Hot changes to the native account remain deferred.
+
+### API usage and compatibility
+
+- Added profile-scoped usage reports with separate provider balances, key quotas, and local Codex token observations.
+- Added exact checks for split Store renderer assets and preserved scoped native preferences and owned Desktop shutdown.
+- Shortened the temporary directory used by native workers on Windows to prevent App Server startup failures during SQLite migration.
 
 ---
 

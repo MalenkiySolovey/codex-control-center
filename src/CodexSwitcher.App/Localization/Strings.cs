@@ -81,8 +81,8 @@ public sealed class Strings
     public string AppName => "Codex Control Center";
     public string AccountsHeader => S("Suas contas", "Your accounts");
     public string AccountsSubtitle => S(
-        "Troque de conta do Codex com um clique, sem refazer o login.",
-        "Switch Codex accounts in one click, no re-login.");
+        "Gerencie contas, conexões de API e sessões isoladas do Codex.",
+        "Manage Codex accounts, API connections, and isolated sessions.");
     public string SearchPlaceholder => S("Buscar…", "Search…");
     public string RefreshAll => S("Renovar todas", "Refresh all");
     public string RefreshAllTooltip => S("Renovar todas agora", "Refresh all now");

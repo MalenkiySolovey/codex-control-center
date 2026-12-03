@@ -2,30 +2,22 @@
 
 **English** | [Русский](./README_RU.md)
 
-> Fast, native Windows desktop manager and real-time rate-limit quota dashboard for OpenAI Codex.  
-> Switch accounts with one click and monitor usage quotas without re-authenticating.
+> A Windows app for managing Codex connections, launching isolated Codex sessions, and viewing usage by profile. Codex Control Center is an independent project.
 
-> This repository is the next development line migrated from [Codex Switchboard](https://github.com/MalenkiySolovey/codex-switchboard), with Git history preserved. The inherited `v0.3.0` tag is provenance, not a Codex Control Center release. No Control Center binaries have been published yet. The app currently retains Switchboard's executable and local data-root names for compatibility.
+The repository preserves history from Codex Switchboard. The inherited `v0.3.0` tag records that lineage. Control Center retains the executable and local data-root names for compatibility. [Codex Switchboard](https://github.com/MalenkiySolovey/codex-switchboard)
 
-![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-0078D6?logo=windows)
+![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D6?logo=windows)
 ![.NET](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet)
 ![UI](https://img.shields.io/badge/UI-WinUI%203%20Fluent-2E9BFF)
-![Tests](https://img.shields.io/badge/tests-984%20passing-3DDC84)
 ![Architecture](https://img.shields.io/badge/architecture-x64-blue)
-![Release](https://img.shields.io/badge/release-not%20published-lightgrey)
 
 ---
 
 ## Overview
 
-**Codex Control Center** is a native Windows desktop application built with WinUI 3 and .NET 10 that unifies multi-account credential management, real-time rate-limit quota monitoring, and secure profile-bound 2FA management into a single, high-performance dashboard.
+Launch Profiles starts isolated Codex CLI and Desktop sessions. With a compatible Desktop build, a managed workspace can route chats through enabled ChatGPT accounts and Responses-compatible API profiles. The default connection applies to new chats, and each existing chat has its own connection. Codex owns the editor, permissions, native account view, and general settings.
 
-By default, the OpenAI Codex CLI stores authentication credentials in a single local file (`%USERPROFILE%\.codex\auth.json`). Developers maintaining separate personal, work, client, or team accounts are forced to repeatedly log in through the browser, interrupting active coding workflows. Furthermore, keeping track of remaining requests, dynamic quota reset countdowns, and reset credits across multiple accounts historically required manual CLI probes or ad-hoc scripts.
-
-Codex Control Center solves both challenges:
-1. **Instant Atomic Account Switching:** Safely swaps credentials in `%USERPROFILE%\.codex\auth.json` in milliseconds with automatic session token write-back, pre-flight decryption checks, and transactional rollback.
-2. **Real-Time Quota Telemetry:** Continuously tracks rate-limit windows (e.g. 5-hour and 7-day windows), usage percentages, remaining reset credits, and Account Activity across all saved accounts via isolated background sandboxes.
-3. **Profile-Bound 2FA / TOTP Security:** Generates time-based one-time passcodes locally with DPAPI encryption at rest, automatic 10-second re-masking, and an optional native Windows verification gate.
+Control Center stores credentials and optional per-account TOTP secrets locally with Windows DPAPI. Its cards display account limits and any API balance and usage data available for the selected connection.
 
 ---
 
@@ -39,21 +31,9 @@ Codex Control Center solves both challenges:
 - **Current-User Enforcement:** Authentication strictly validates against the current Windows user SID, preventing unauthorized accounts from unlocking codes.
 - **Zero Plaintext Persistence:** Windows credentials are never stored, cached, or logged, and transient memory buffers are securely zeroed immediately after use.
 
-### Instant Atomic Account Switching
-- **One-Click Switch:** Swap the active Codex credentials instantly from the account card list.
-- **10-Step Reversible Transaction:** Executes a rigorous transactional sequence to guarantee credential safety:
-  1. *Confirmation & pre-flight checks.*
-  2. *Fail-fast decryption test* of target credentials before modifying any active files.
-  3. *Process discovery & graceful shutdown* of running Codex processes to prevent file lock errors.
-  4. *Atomic credentials backup* to timestamped recovery storage.
-  5. *Atomic file swap* (`%USERPROFILE%\.codex\auth.json`).
-  6. *Decryption verification* of newly placed credentials in the active slot.
-  7. *Post-swap health probe* to confirm token validity.
-  8. *Configuration verification* (`cli_auth_credentials_store = "file"` in `config.toml`).
-  9. *Metadata state update* in `profiles.json`.
-  10. *Process relaunch* to resume developer workflow.
-- **Automatic Rollback:** If any step fails during the swap, the previous credentials are restored immediately from backup.
-- **Token Write-Back Protection:** Captures rotated session tokens so switching accounts never invalidates freshly renewed OAuth sessions.
+### Switch the native ChatGPT account
+
+Use **Switch** on an account card after finishing active work in the instance you intend to restart. Review the confirmation before the credential change and restart. Control Center backs up the active credentials and restores them if the switch fails. Changing the native account while keeping the same Desktop session open is deferred.
 
 ### Live Rate-Limit Quota Monitoring
 - **Dynamic Quota Windows:** Supports arbitrary server-reported rate-limit windows, including standard 5-hour and 7-day quota windows, as well as single-window and custom duration limits.
@@ -90,24 +70,21 @@ Codex Control Center solves both challenges:
 - **Content-Addressed Dynamic Catalogs:** Automatically compiles immutable, collision-resistant provider catalogs with 16-hex `SHA-256` fingerprints.
 - **Dual-Layer Compatibility Engine:** Validates third-party Responses tool-calling and enforces model-specific tool exclusion policies (e.g. Modelflare Grok routing).
 
-### Cross-Provider Conversation Continuation (Continue Chat)
-- **Target-Model Forking:** Fork any existing Codex conversation thread via `thread/fork` directly into a chosen target provider and model.
-- **Persistent Copy Labeling:** Forked conversations are automatically labeled with `[copy]` (e.g., `Project Refactor [copy]`) to easily distinguish them from original threads in the Codex UI and thread switcher.
-- **Verified SQLite Safety:** Preserves conversation threads safely on disk without directly mutating or risking corruption of Codex's internal databases.
-- **Canonical Runtime Resolution:** Resolves the canonical `codex.exe` executable path even if `codex` is absent from system `PATH`.
+### Connections and chat transfers
+
+- The checkbox on an account or API card controls availability for new managed work. An accepted run can finish on the connection that started it.
+- In a managed multi-provider window, the default connection affects new drafts. The chat selector changes the connection of the current draft or offers to transfer an idle chat. Each profile has its own `config.toml`. API profiles also have a `models.json` catalog.
+- Confirm an idle transfer to preserve one logical chat and its accessible history, project, name, and paused Goal. The original is archived after a compatible transfer. Provider-bound resources and opaque context checkpoints may prevent transfer. If a transfer cannot preserve the required context or state, the current chat stays on its original connection.
 
 ### Catalog-Driven API Providers
 - **HeJu API / JuAPI:** Registered OpenAI-compatible provider support with separate **Global** and **Hong Kong** routes.
 - **Read-Only Model Discovery:** Both routes expose model discovery through their qualified `/v1/models` endpoints using the profile's encrypted bearer key.
 - **HeJu Global key quota.** The signed catalog declares the key-quota endpoint and its USD display conversion. ProviderKit calculates the display amounts and retains the raw quota. The API key card shows finite remaining and maximum amounts or an explicit unlimited status. The account wallet stays unknown when the provider has supplied no wallet value.
-- **Codex Desktop API balance.** Enable this option in Settings before launching a managed API Desktop profile. The chip and its expanded panel follow that window's isolated profile and credential. The current renderer uses the header toolbar when the native usage label is absent. Turning the option off removes the chip.
-- **Managed Desktop shutdown.** Stop requests a normal app Quit for each newly managed session on the verified Desktop build `26.1117.4957.0`. Older sessions and other builds use a normal window-close request. Control Center keeps the launch record and isolated profile while the process is still running. A visible managed instance can also quit through `Ctrl+Q` on Windows.
+- **API usage in a managed Desktop.** The indicator and report follow the active API connection. Key quota and account wallet are separate values and can be unknown. Local Codex token observations remain attached to the profile that handled the request. Provider billing has its own scope, units, and currency. OpenRouter and New API history or limits depend on the provider response and authorized access.
+- **Managed Desktop shutdown.** Use **Stop** in Launch Profiles to stop a session started by Control Center. The launch record and isolated profile remain available until shutdown is confirmed.
 
 ### Safe Legacy Data Migration
-- **Zero-Friction Upgrade:** Automatically detects existing profiles from legacy `%LOCALAPPDATA%\CodexSwitcher`.
-- **100% Read-Only Touch:** Legacy files are never moved, modified, or deleted.
-- **Ciphertext Byte Preservation:** Raw DPAPI encrypted blobs are copied byte-for-byte, eliminating unnecessary in-memory decryption cycles.
-- **Destination Guard:** Prevents accidental overwrites by refusing migration if destination storage already contains configured accounts.
+- For an older `%LOCALAPPDATA%\CodexSwitcher` layout, use the data migration action in Settings. It copies supported profiles and DPAPI ciphertext to an empty destination and preserves the source. Keep a backup and use the same Windows account for DPAPI-protected data.
 
 ### Runtime Settings & Diagnostics
 - **Custom Executable Override:** Target a custom `codex.exe` binary without altering system `PATH` or restarting the application.
@@ -117,14 +94,9 @@ Codex Control Center solves both challenges:
 
 ## Runtime Compatibility Matrix
 
-Codex Control Center interfaces with the official OpenAI Codex CLI/App-Server via JSON-RPC 2.0 over `stdio`. Dynamic capability detection tests installed runtimes automatically.
+CLI account and quota features use App Server capability detection. Managed Desktop uses explicit checks of the Store build, CLI, and renderer. When those checks fail, use the standalone Codex app for that build. The current qualification targets Windows 11 Pro x64 build `26300` with Store Codex `26.1123.13983.0` and bundled CLI `0.173.0-alpha.4.1`. Managed launches and end-to-end account and provider support require acceptance on the exact candidate before release.
 
-| Codex CLI Version | Rate Limits (`account/rateLimits/read`) | Account Activity (`account/usage/read`) | Empirical Verification Status |
-| :--- | :---: | :---: | :--- |
-| **`0.130.0-alpha.5`** | ✅ Supported | ❌ Unsupported | Verified legacy runtime (Rate limits and switching fully operational; activity shows unsupported badge) |
-| **`0.153.4`** | ✅ Supported | ✅ Supported | Verified modern runtime (Full feature set verified with live empirical rate limits and token telemetry) |
-
-*Note: For any other installed version, Control Center dynamically queries method availability at runtime.*
+Reasoning levels depend on the model, provider, and native picker. Max has been exercised with synthetic profiles. Ultra is available only on eligible native combinations. Provider history and key quota coverage vary by route.
 
 ---
 
@@ -198,7 +170,7 @@ All configuration, credentials, and cache files reside strictly on your local co
 - **Network Boundaries:**
   - **OAuth Additions:** The embedded WebView2 browser connects directly to OpenAI's official authentication servers (`auth.openai.com`). Session cookies are stored in a disposable sandbox folder.
   - **Quota Inquiries:** The locally spawned official `codex.exe` executable connects directly to OpenAI API endpoints to retrieve quota and telemetry data according to OpenAI's privacy policy.
-  - **No Intermediaries:** No third-party servers ever touch your credentials or telemetry data.
+  - **API connections.** Requests and applicable usage lookups go directly to the selected provider with that profile's authorization.
 - **Single-Instance Enforcement:** Uses Windows App SDK `AppInstance` registration (`CodexSwitchboard.SingleInstance`) to safely redirect activation arguments to the primary instance and avoid concurrent write races.
 - **Least Privilege:** Does not require administrative privileges.
 
@@ -206,16 +178,18 @@ All configuration, credentials, and cache files reside strictly on your local co
 
 ## System Requirements
 
-- **Operating System:** Windows 10 (version 2004 / Build 19041 or newer) or Windows 11 (x64).
+- **Operating System:** Windows x64. Current Desktop qualification uses the Windows 11 build listed in the compatibility section.
 - **Codex CLI:** OpenAI Codex installed and available on `PATH` (or configured via Custom Executable Path in Settings).
 - **WebView2 Evergreen Runtime:** Required only for browser-based OAuth account additions (pre-installed on Windows 11; if missing on Windows 10/Server, Control Center displays a direct Microsoft download link while manual account imports remain available).
 - **.NET 10 SDK:** Required only for building from source.
 
 ---
 
-## Download
+## Install, upgrade, and roll back
 
-Codex Control Center has not published release binaries yet. The inherited `v0.3.0` source release belongs to [Codex Switchboard](https://github.com/MalenkiySolovey/codex-switchboard/releases), not this repository. Build this development line from source using the steps below.
+The repository's Windows package is a self-contained ZIP. For a published release, verify its SHA-256 against `SHA256SUMS.txt`, extract the entire archive to a dedicated folder, and launch `CodexSwitchboard.exe` alongside its companion files. Install the supported Store Codex separately for managed Desktop. [Control Center releases](https://github.com/MalenkiySolovey/codex-control-center/releases)
+
+Before an upgrade, stop managed sessions and use the tray's **Exit** command. Back up the application data directory and retain the prior extracted version. Launch the new version from a separate program directory. For rollback, exit the new version. If the data format changed, restore the backup to the original data directory before launching the previous executable. Give concurrently running Control Center and legacy Switchboard instances distinct `CODEXSWITCHBOARD_HOME` directories. The Storage section lists both data layouts.
 
 ---
 
@@ -247,7 +221,7 @@ An optional read-only VS Code companion preview is in [`integrations/vscode`](in
 - Git read access to the private Credential VaultKit repository for the pinned package bootstrap. The repository's trusted CI uses a VaultKit-only read-only deploy key.
 
 ### 1. Developer Verification (Single Command)
-Run all repository quality gates (locked restore, format check, dependency vulnerability audit, release build with warnings as errors, and full 984-test suite):
+Run the repository quality gates for locked restore, formatting, dependency audit, Release build, tests, and packaging.
 ```powershell
 powershell -ExecutionPolicy Bypass -File eng/quality/verify.ps1
 ```
@@ -266,12 +240,13 @@ dotnet restore CodexSwitcher.slnx --configfile artifacts/external-kits/NuGet.Con
 # Build solution in Release configuration
 dotnet build CodexSwitcher.slnx -c Release --no-restore
 
-# Run the complete offline test suite (984 tests)
+# Run the offline test suite
 dotnet test CodexSwitcher.slnx -c Release --no-build --no-restore
 ```
 
-### 3. Inherited Packaging Script
-The packaging script is retained from the source repository for migration verification. It still emits `CodexSwitchboard.exe` and a `CodexSwitchboard-<version>-win-x64.zip` archive, and its default version is the inherited `0.3.0`. Treat its output as a compatibility build, not as a Codex Control Center release. Update and verify the release identity/version before publishing Control Center binaries.
+### 3. Windows packaging
+
+`scripts/build-release.ps1` builds the Windows x64 archive with the app, KeyBroker, read-only CLI, notices, and checksums. Use an explicit `-Version` for a qualification build. See the release notes for the signing status and qualified compatibility of each published package.
 
 ---
 
