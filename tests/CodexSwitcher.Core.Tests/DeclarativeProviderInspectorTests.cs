@@ -190,7 +190,11 @@ public sealed class DeclarativeProviderInspectorTests
         Assert.Equal(ProviderMetricScope.ApiKey, allowance.Scope);
         Assert.Equal("USD", spending.Unit.Code);
         Assert.Equal("USD", allowance.Unit.Code);
-        Assert.DoesNotContain(snapshot.MetricSnapshot.Metrics, metric => metric.Kind is ProviderMetricKind.AvailableBalance or ProviderMetricKind.QuotaRemaining);
+        var remaining = Assert.Single(snapshot.MetricSnapshot.Metrics, metric => metric.Kind == ProviderMetricKind.QuotaRemaining);
+        Assert.Equal(74.5m, remaining.Value);
+        Assert.Equal(ProviderMetricScope.ApiKey, remaining.Scope);
+        Assert.Equal("USD", remaining.Unit.Code);
+        Assert.DoesNotContain(snapshot.MetricSnapshot.Metrics, metric => metric.Kind == ProviderMetricKind.AvailableBalance);
     }
 
     [Fact]

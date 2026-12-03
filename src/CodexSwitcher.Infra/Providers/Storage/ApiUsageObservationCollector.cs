@@ -5,7 +5,7 @@ using Codex.RuntimeKit.AppServer.Usage;
 namespace CodexSwitcher.Infra.Providers.Storage;
 
 /// <summary>Queues only opt-in numeric observations and keeps disk work off the native app-server receiver.</summary>
-public sealed class ApiUsageObservationCollector : IAsyncDisposable
+public sealed class ApiUsageObservationCollector : IAsyncDisposable, IDisposable
 {
     private readonly ApiUsageAnalyticsStore _store;
     private readonly Channel<CodexApiTokenObservation> _channel = Channel.CreateBounded<CodexApiTokenObservation>(
@@ -39,6 +39,8 @@ public sealed class ApiUsageObservationCollector : IAsyncDisposable
             }
         }
     }
+
+    public void Dispose() => DisposeAsync().AsTask().GetAwaiter().GetResult();
 
     public async ValueTask DisposeAsync()
     {
