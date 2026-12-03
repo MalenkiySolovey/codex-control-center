@@ -212,7 +212,8 @@ public sealed class ApiProviderStore : IApiProviderStore, IApiProviderProfileCha
     private static bool HasSameInspectionIdentity(ApiProviderProfile current, ApiProviderProfile expected) =>
         current.Id == expected.Id &&
         current.CreatedAt == expected.CreatedAt &&
-        current.MultiplexerEnabled == expected.MultiplexerEnabled && current.Status == expected.Status &&
+        current.MultiplexerEnabled == expected.MultiplexerEnabled &&
+        (current.Status == ApiProviderProfileStatus.Archived) == (expected.Status == ApiProviderProfileStatus.Archived) &&
         string.Equals(current.StableCodexProviderId, expected.StableCodexProviderId, StringComparison.Ordinal) &&
         current.EndpointId == expected.EndpointId &&
         string.Equals(current.CatalogProviderId, expected.CatalogProviderId, StringComparison.OrdinalIgnoreCase) &&
