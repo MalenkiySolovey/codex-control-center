@@ -12,18 +12,18 @@
     {
       "name": "llm-provider-kit",
       "repository": "https://github.com/MalenkiySolovey/llm-provider-kit.git",
-      "commit": "6db4b378896afcde2d3e8de9929f39983deacec5",
+      "commit": "87a8bfe288fa4686fa666c10406534cb25dacfab",
       "project": "src/Llm.ProviderKit/Llm.ProviderKit.csproj",
       "packageId": "Llm.ProviderKit",
-      "version": "0.1.0-preview.8"
+      "version": "0.1.0-preview.9"
     },
     {
       "name": "codex-runtime-kit",
       "repository": "https://github.com/MalenkiySolovey/codex-runtime-kit.git",
-      "commit": "7623ed184a75a370c81aca9ccc71fb8c95e8f538",
+      "commit": "d7ce3b1ec7f24438d39e4fed295c73cd081ab4e9",
       "project": "src/Codex.RuntimeKit/Codex.RuntimeKit.csproj",
       "packageId": "Codex.RuntimeKit",
-      "version": "0.1.0-preview.22"
+      "version": "0.1.0-preview.23"
     },
     {
       "name": "credential-vault-kit",

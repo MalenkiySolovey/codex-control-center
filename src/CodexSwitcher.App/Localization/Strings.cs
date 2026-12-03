@@ -87,6 +87,8 @@ public sealed class Strings
     public string RefreshAll => S("Renovar todas", "Refresh all");
     public string RefreshAllTooltip => S("Renovar todas agora", "Refresh all now");
     public string RefreshButton => S("Atualizar", "Refresh");
+    public string ApiUsageLabel => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ru"
+        ? "Использование API" : S("Uso da API", "API usage");
     public string RefreshUsageTooltip => S("Atualizar uso de todas as contas", "Refresh usage for all accounts");
     public string SignInOAuth => S("Entrar com OAuth", "Sign in with OAuth");
     public string SignInOAuthTooltip => S(

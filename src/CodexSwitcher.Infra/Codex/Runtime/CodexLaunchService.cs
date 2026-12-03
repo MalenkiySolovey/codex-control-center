@@ -24,6 +24,7 @@ using CodexSwitcher.Core.Security.Secrets;
 using CodexSwitcher.Core.Settings.Models;
 using CodexSwitcher.Infra.Codex.Threads;
 using CodexSwitcher.Infra.Common.Paths;
+using CodexSwitcher.Infra.Providers.Storage;
 
 namespace CodexSwitcher.Infra.Codex.Runtime;
 
@@ -55,6 +56,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
     private readonly IFileSystem _fs;
     private readonly CodexSharedConversationStorage _sharedStorage;
     private readonly ISwitchboardCodexProcessRegistry _processRegistry;
+    private readonly ApiUsageObservationCollector? _usageCollector;
     private readonly object _sync = new();
     private readonly object _warningSync = new();
     private readonly Dictionary<Guid, SessionState> _sessions = [];
@@ -113,7 +115,8 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         ICodexModelCatalogService catalogService,
         AccountCredentialService accountCredentials,
         IFileSystem fileSystem,
-        ISwitchboardCodexProcessRegistry processRegistry)
+        ISwitchboardCodexProcessRegistry processRegistry,
+        ApiUsageObservationCollector? usageCollector = null)
     {
         _paths = paths ?? throw new ArgumentNullException(nameof(paths));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
@@ -130,6 +133,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         _fs = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
         _sharedStorage = new(_fs, SharedChatsManifestFileName);
         _processRegistry = processRegistry ?? throw new ArgumentNullException(nameof(processRegistry));
+        _usageCollector = usageCollector;
 
         RecoverPreviousSessions();
         _accountRegistry.SnapshotChanged += OnMultiplexerProfilesChanged;
@@ -452,6 +456,8 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                         CodexIsolatedConfig.Render(new CodexIsolatedConfig(null)));
                     backend = await CodexManagedDesktopBackend.StartMultiplexerAsync(desktopInstallation, workspace, store,
                         connections, selected, workingDirectory, workerDirectory, observer, cancellationToken).ConfigureAwait(false);
+                    if (_usageCollector is not null && backend.Multiplexer is { } usageMux)
+                        usageMux.ApiTokenUsageObserved += _usageCollector.Observe;
                     if (selected is null) PersistMultiplexerDefault(null);
                 }
                 else backend = provider is null

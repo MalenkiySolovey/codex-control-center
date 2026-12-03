@@ -1,0 +1,60 @@
+using Codex.RuntimeKit.AppServer.Usage;
+using CodexSwitcher.App.Features.CodexDesktopBalance;
+using CodexSwitcher.Core.Providers.Models;
+using CodexSwitcher.Infra.Providers.Inspection;
+using CodexSwitcher.Infra.Providers.Storage;
+using Llm.ProviderKit.Inspection;
+
+namespace CodexSwitcher.Core.Tests;
+
+public sealed class ApiUsagePresentationTests
+{
+    [Fact]
+    public void PeriodsShowWalletCurrenciesProviderRefundsAndLocalTokenCountsIndependently()
+    {
+        var now = new DateTimeOffset(2026, 12, 3, 10, 0, 0, TimeSpan.Zero);
+        var profile = new ApiProviderProfile { Nickname = "Fixture A" };
+        var thread = Guid.NewGuid();
+        var accountHistory = new ProviderUsageHistory(new(now.AddDays(-7), now), now, ProviderMetricScope.Account,
+            "new-api:/api/log/self", ProviderMetricAvailability.Live, ProviderUsageHistoryIssue.None, 1,
+            [
+                new("charge", now.AddDays(-2), "model-a", 8, 95m, ProviderMetricUnit.Provider("quota-units"), 18, 5, false),
+                new("refund", now.AddDays(-2), "model-a", 8, -15m, ProviderMetricUnit.Provider("quota-units"), null, null, true),
+            ]);
+        var quota = new ProviderMetric
+        {
+            Kind = ProviderMetricKind.QuotaLimit,
+            Scope = ProviderMetricScope.ApiKey,
+            Unit = ProviderMetricUnit.Provider("quota-units"),
+            IsUnlimited = true,
+        };
+        var wallet = new ProviderMetric
+        {
+            Kind = ProviderMetricKind.AvailableBalance,
+            Scope = ProviderMetricScope.Account,
+            Unit = ProviderMetricUnit.Currency("USD"),
+            Value = 9.125m,
+        };
+        var billing = new ProviderBillingSnapshot { ObservedAt = now, Metrics = [quota, wallet, wallet with { Unit = ProviderMetricUnit.Currency("CNY"), Value = 64m }] };
+        var local = new ApiLocalUsageRecord(Guid.NewGuid(), "key", "profile", thread, thread, "turn", Guid.NewGuid(),
+            Guid.NewGuid(), now.AddHours(-2), new CodexApiTokenCounts(23, 19, 3, null, 4, 2), default);
+        var snapshot = new ApiUsageAnalyticsSnapshot(profile, "key", true, thread, billing,
+            new(true, true, accountHistory, false, ProviderUsageHistoryIssue.None), new(true, now.AddDays(-1), now.AddDays(-1)), [local]);
+
+        var report = ApiUsageAnalyticsPresentation.Create(snapshot, now, russian: false);
+
+        Assert.Equal("Chat connection · Fixture A", report.Scope);
+        Assert.Equal("Unlimited", Assert.Single(report.Summary[0].Rows).Value);
+        Assert.Equal(["9.125 USD", "64 CNY"], report.Summary[1].Rows.Select(row => row.Value));
+        var daily = Assert.Single(report.Periods[0].Sections, section => section.Title == "Provider account history");
+        Assert.Equal("0", Assert.Single(daily.Rows, row => row.Label == "Usage records").Value);
+        var weekly = Assert.Single(report.Periods[1].Sections, section => section.Title == "Provider account history");
+        Assert.Equal("80 quota-units", Assert.Single(weekly.Rows, row => row.Label == "Net reported spend").Value);
+        Assert.Contains(weekly.Rows, row => row.Label == "Model · model-a");
+        var observed = Assert.Single(report.Periods[1].Sections, section => section.Title == "Locally observed Codex tokens");
+        Assert.Equal("19", Assert.Single(observed.Rows, row => row.Label == "Input tokens").Value);
+        Assert.Equal("Unknown", Assert.Single(observed.Rows, row => row.Label == "Cache-write tokens").Value);
+        Assert.Equal("Unreported by Codex", Assert.Single(observed.Rows, row => row.Label == "Model").Value);
+        Assert.Equal("23", Assert.Single(observed.Activity!).Value);
+    }
+}

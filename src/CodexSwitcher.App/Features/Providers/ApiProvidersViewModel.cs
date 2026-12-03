@@ -70,6 +70,7 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
     private readonly IApiModelInventoryRefreshService _modelRefreshService;
     private readonly ICodexModelCatalogService? _modelCatalogs;
     private readonly IProviderInspectionService? _providerInspectionService;
+    private readonly ApiUsageHistoryService? _usageHistory;
     private readonly IApiKeySecretStore _secretStore;
     private readonly ICodexTargetSwitchService _targetSwitchService;
     private readonly IProviderCatalogService _catalogService;
@@ -129,7 +130,8 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
         IUiDispatcher? dispatcher = null,
         IProviderInspectionService? providerInspectionService = null,
         ICodexModelCatalogService? modelCatalogs = null,
-        ICodexLaunchService? managedLaunches = null)
+        ICodexLaunchService? managedLaunches = null,
+        ApiUsageHistoryService? usageHistory = null)
     {
         _apiProviderStore = apiProviderStore ?? throw new ArgumentNullException(nameof(apiProviderStore));
         _modelRefreshService = modelRefreshService ?? throw new ArgumentNullException(nameof(modelRefreshService));
@@ -148,6 +150,7 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
         _probeService = probeService;
         _dispatcher = dispatcher ?? ImmediateUiDispatcher.Instance;
         _providerInspectionService = providerInspectionService;
+        _usageHistory = usageHistory;
         _modelRefreshService.RefreshStateChanged += OnRefreshStateChanged;
 
         appLifetime?.ApplicationStopping.Register(() => CancelOperations());
@@ -634,6 +637,11 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
 
         var secretOwnerId = item.Profile.EndpointId ?? item.Profile.Id;
         _apiProviderStore.Delete(item.Profile.Id);
+        try { _usageHistory?.ForgetProfile(item.Id); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            ShowInfo(Loc.ApiUsageLabel, "Saved API usage could not be removed.", InfoBarSeverity.Warning);
+        }
 
         var remaining = _apiProviderStore.GetAll();
         if (!remaining.Any(p => (p.EndpointId ?? p.Id) == secretOwnerId))
@@ -893,6 +901,10 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
 
         item.ApplyRefreshFailure(requestGeneration, fallbackMessage);
     }
+
+    [RelayCommand]
+    public Task ShowApiUsageAsync(ApiProviderItemViewModel? item) =>
+        item is null ? Task.CompletedTask : _ui.ShowApiUsageAsync(item.Id);
 
     [RelayCommand]
     public async Task RefreshBillingAsync(ApiProviderItemViewModel? item)

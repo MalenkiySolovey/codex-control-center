@@ -93,6 +93,13 @@ public sealed record ApiProviderSnapshot
 /// </summary>
 public sealed record ProviderBillingSnapshot
 {
+    public bool AppliesTo(ApiProviderProfile profile, string? credentialRevision) =>
+        ProfileId == profile.Id && CredentialOwnerId == (profile.EndpointId ?? profile.Id) &&
+        string.Equals(CredentialRevision, credentialRevision, StringComparison.Ordinal) &&
+        string.Equals(ProviderId, profile.CatalogProviderId, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(BaseUrl, profile.BaseUrl, StringComparison.Ordinal) &&
+        string.Equals(RouteId, profile.SelectedRouteId, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Typed values are authoritative; flattened fields below remain for old readers.</summary>
     public IReadOnlyList<ProviderMetric> Metrics { get; init; } = Array.Empty<ProviderMetric>();
     public ProviderMetricAvailability Availability { get; init; } = ProviderMetricAvailability.Unknown;

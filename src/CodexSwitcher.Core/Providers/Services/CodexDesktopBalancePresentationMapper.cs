@@ -540,8 +540,11 @@ public static class CodexDesktopBalancePresentationMapper
         DateTimeOffset now)
     {
         var matches = metrics.Where(metric => IsUsageMetric(metric) && metric.Scope == scope &&
-            metric.Value.HasValue && IsDisplayable(metric, now)).Take(2).ToArray();
-        return matches.Length == 1 ? matches[0] : null;
+            metric.Value.HasValue && IsDisplayable(metric, now)).ToArray();
+        if (matches.Length == 1) return matches[0];
+        var cumulative = matches.Where(metric => metric.PeriodSemantics is ProviderMetricPeriodSemantics.Unknown or
+            ProviderMetricPeriodSemantics.Cumulative or ProviderMetricPeriodSemantics.Lifetime).Take(2).ToArray();
+        return cumulative.Length == 1 ? cumulative[0] : null;
     }
 
     private static IEnumerable<ProviderMetric> NonNullMetrics(params ProviderMetric?[] metrics) =>

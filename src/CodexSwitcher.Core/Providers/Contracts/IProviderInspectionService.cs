@@ -53,4 +53,8 @@ public interface IProviderInspectionService
     /// returning only the sanitized snapshot to the caller.
     /// </summary>
     Task<ApiProviderSnapshot> InspectAsync(Guid providerProfileId, CancellationToken cancellationToken = default);
+
+    /// <summary>Background inspection for a connection that is still enabled for managed analytics.</summary>
+    Task<ApiProviderSnapshot> InspectForAnalyticsAsync(Guid providerProfileId, CancellationToken cancellationToken = default) =>
+        InspectAsync(providerProfileId, cancellationToken);
 }

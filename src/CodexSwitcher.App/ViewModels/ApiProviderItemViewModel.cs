@@ -93,6 +93,7 @@ public sealed partial class ApiProviderItemViewModel : ObservableObject
     public Guid Id => Profile.Id;
     public string ProfileFilesLabel => Strings.Current.ProfileConfigurationFiles;
     public string ProfileActionsLabel => Strings.Current.ApiProfileActions(DisplayName);
+    public string ApiUsageLabel => Loc.ApiUsageLabel;
     public string MultiplexerAvailabilityLabel => Loc.MultiplexerAvailability;
     public string MultiplexerAvailabilityHint => Loc.MultiplexerAvailabilityHint;
     public string StableCodexProviderId => Profile.StableCodexProviderId;

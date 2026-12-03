@@ -54,6 +54,7 @@ namespace CodexSwitcher.App.Dialogs;
 /// </summary>
 public interface IProviderDialogService : ICommonDialogService
 {
+    Task ShowApiUsageAsync(Guid profileId) => Task.CompletedTask;
     Task<AddApiProviderResult?> PromptAddApiProviderAsync(IReadOnlyList<ProviderDescriptor> descriptors);
     Task<EditApiProviderResult?> PromptEditApiProviderAsync(ApiProviderProfile profile, ProviderDescriptor? descriptor);
     Task<string?> PromptRotateApiKeyAsync(string providerDisplayName);

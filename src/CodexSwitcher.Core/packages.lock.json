@@ -10,9 +10,9 @@
       },
       "Codex.RuntimeKit": {
         "type": "Direct",
-        "requested": "[0.1.0-preview.22, )",
-        "resolved": "0.1.0-preview.22",
-        "contentHash": "Hy8cE13XFvUsiqzhJM2ccSS17tUYYwhofUgMH9tLFFZ54ltjHG/DHpRQDrXlR8WYjhZkflCVWdKuGoZLtTWceg==",
+        "requested": "[0.1.0-preview.23, )",
+        "resolved": "0.1.0-preview.23",
+        "contentHash": "9+27xIIpmI56xu6TqsgH4nXwXCtTKSgaVxIHzUiNwE5QYjfwHGW2/mWCWxeFeD9+v6VEIifPy55mgasFl63GYA==",
         "dependencies": {
           "Esprima": "3.0.6",
           "Tomlyn": "2.10.1"
@@ -30,9 +30,9 @@
       },
       "Llm.ProviderKit": {
         "type": "Direct",
-        "requested": "[0.1.0-preview.8, )",
-        "resolved": "0.1.0-preview.8",
-        "contentHash": "dlmFpU54p+jA5r8OKTy6Y2c1Bpr2/9ZVreWYnxShSAdJA78VCgUZ8nLavK0yX9bHeekqabtFvmz3n8k8Dp1xYg=="
+        "requested": "[0.1.0-preview.9, )",
+        "resolved": "0.1.0-preview.9",
+        "contentHash": "CFvP8WUU88PNBqVlKYHpLO6amRqoc98KI02vFmLTQyq34rfd/M+uG29arE/4ZXorMU4QEs4XhImm4cYFN826yQ=="
       },
       "Esprima": {
         "type": "Transitive",

@@ -1034,6 +1034,11 @@
                                                                 <FontIcon Glyph="&#xE72C;" />
                                                             </MenuFlyoutItem.Icon>
                                                         </MenuFlyoutItem>
+                                                        <MenuFlyoutItem Text="{x:Bind ApiUsageLabel}" Click="OnShowApiUsageClick">
+                                                            <MenuFlyoutItem.Icon>
+                                                                <FontIcon Glyph="&#xE9D9;" />
+                                                            </MenuFlyoutItem.Icon>
+                                                        </MenuFlyoutItem>
                                                         <MenuFlyoutItem Text="Clone Provider" Click="OnCloneApiProviderClick">
                                                             <MenuFlyoutItem.Icon>
                                                                 <FontIcon Glyph="&#xE8C8;" />

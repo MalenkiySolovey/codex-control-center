@@ -65,8 +65,15 @@ public sealed class ProviderInspectionService : IProviderInspectionService
     }
 
     /// <inheritdoc />
-    public async Task<ApiProviderSnapshot> InspectAsync(Guid providerProfileId, CancellationToken cancellationToken = default)
+    public Task<ApiProviderSnapshot> InspectAsync(Guid providerProfileId, CancellationToken cancellationToken = default) =>
+        InspectCoreAsync(providerProfileId, requireEnabled: false, cancellationToken);
+
+    public Task<ApiProviderSnapshot> InspectForAnalyticsAsync(Guid providerProfileId, CancellationToken cancellationToken = default) =>
+        InspectCoreAsync(providerProfileId, requireEnabled: true, cancellationToken);
+
+    private async Task<ApiProviderSnapshot> InspectCoreAsync(Guid providerProfileId, bool requireEnabled, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var profile = _apiProviderStore.GetById(providerProfileId);
         if (profile == null)
         {
@@ -77,6 +84,9 @@ public sealed class ProviderInspectionService : IProviderInspectionService
                 LastCheckedAt = DateTimeOffset.UtcNow,
             };
         }
+
+        if (requireEnabled && (!profile.MultiplexerEnabled || profile.Status != ApiProviderProfileStatus.Active))
+            return new ApiProviderSnapshot { ConnectionStatus = HealthStatus.Unknown };
 
         var generation = _billingGenerations.AddOrUpdate(profile.Id, 1, static (_, current) => current + 1);
 
@@ -150,6 +160,7 @@ public sealed class ProviderInspectionService : IProviderInspectionService
             };
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         PersistObservationIfCurrent(profile, secretOwnerId, credentialRevision, descriptor, snapshot, generation);
 
         return snapshot;
@@ -209,7 +220,7 @@ public sealed class ProviderInspectionService : IProviderInspectionService
                 : BuildBillingDiagnostic(observation, allUnsupported, hasSupportedRecipe);
 
         var current = latestProfile!.LastBillingSnapshot;
-        var canReuseCurrent = MatchesSnapshotIdentity(current, profile, credentialOwnerId, credentialRevision);
+        var canReuseCurrent = current?.AppliesTo(profile, credentialRevision) == true;
         var mergedMetrics = MergeMetrics(
             canReuseCurrent ? current!.Metrics ?? Array.Empty<ProviderMetric>() : Array.Empty<ProviderMetric>(),
             metrics,
@@ -382,16 +393,9 @@ public sealed class ProviderInspectionService : IProviderInspectionService
         ProviderMetricKind.ProviderCredits or ProviderMetricKind.ProviderSpecificUsage or ProviderMetricKind.RequestCount or
         ProviderMetricKind.RequestAllowance or ProviderMetricKind.TokenCount or ProviderMetricKind.TokenAllowance;
 
-    private static bool MatchesSnapshotIdentity(ProviderBillingSnapshot? snapshot, ApiProviderProfile profile,
-        Guid credentialOwnerId, string? credentialRevision) => snapshot is not null &&
-        snapshot.ProfileId == profile.Id && snapshot.CredentialOwnerId == credentialOwnerId &&
-        string.Equals(snapshot.CredentialRevision, credentialRevision, StringComparison.Ordinal) &&
-        string.Equals(snapshot.ProviderId, profile.CatalogProviderId, StringComparison.OrdinalIgnoreCase) &&
-        string.Equals(snapshot.BaseUrl, profile.BaseUrl, StringComparison.Ordinal) &&
-        string.Equals(snapshot.RouteId, profile.SelectedRouteId, StringComparison.OrdinalIgnoreCase);
-
     private static bool HasSameProfileIdentity(ApiProviderProfile? current, ApiProviderProfile expected) => current is not null &&
         current.Id == expected.Id && current.CreatedAt == expected.CreatedAt &&
+        current.MultiplexerEnabled == expected.MultiplexerEnabled && current.Status == expected.Status &&
         string.Equals(current.StableCodexProviderId, expected.StableCodexProviderId, StringComparison.Ordinal) &&
         current.EndpointId == expected.EndpointId &&
         string.Equals(current.CatalogProviderId, expected.CatalogProviderId, StringComparison.OrdinalIgnoreCase) &&

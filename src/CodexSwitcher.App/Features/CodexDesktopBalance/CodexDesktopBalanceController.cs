@@ -14,19 +14,21 @@ using CodexSwitcher.Core.Routing.Contracts;
 using CodexSwitcher.Core.Routing.Models;
 using CodexSwitcher.Core.Settings.Models;
 using CodexSwitcher.Infra.Codex.Runtime;
+using CodexSwitcher.Infra.Providers.Inspection;
 using Microsoft.Extensions.Hosting;
 
 namespace CodexSwitcher.App.Features.CodexDesktopBalance;
 
-/// <summary>Shows third-party usage for the verified default of an owned multi-provider Desktop session.</summary>
+/// <summary>Shows third-party usage for the verified API scope of an owned multi-provider Desktop session.</summary>
 public sealed class CodexDesktopBalanceController(ICodexLaunchService launchService, IApiProviderStore providerStore,
-    IApiKeySecretStore apiKeyStore, IProviderInspectionService inspectionService) : BackgroundService
+    IApiKeySecretStore apiKeyStore, CodexDesktopBalanceBillingRefresh billing, ApiUsageAnalyticsReader analytics) : BackgroundService
 {
     private static readonly WindowsStorePackageVerifier StoreVerifier = new();
     private static readonly CodexDesktopDiscovery Discovery = new();
     private static readonly CodexDesktopDebugTransport Transport = new();
     private static readonly WindowsCodexDesktopListenerOwnerResolver ListenerOwner = new();
-    private readonly CodexDesktopBalanceBillingRefresh _billing = new(inspectionService);
+    private static readonly JsonSerializerOptions RendererJson = new(JsonSerializerDefaults.Web);
+    private readonly CodexDesktopBalanceBillingRefresh _billing = billing;
     private readonly CodexDesktopNativeUsagePackage _nativePackages = new(StoreVerifier);
     private readonly Dictionary<Guid, PresentationAttachment> _attachments = [];
     private string _statusText = Strings.Current.CodexDesktopBalanceStatusNoApiSessions;
@@ -90,12 +92,12 @@ public sealed class CodexDesktopBalanceController(ICodexLaunchService launchServ
     private async Task<string?> PresentAsync(CodexLaunchSession session, CodexAppServerMultiplexer mux, CancellationToken token)
     {
         var loc = Strings.Current;
-        var admission = mux.ReadAdmission();
-        var desktop = mux.GetDesktopStatus();
-        if (admission.DefaultProfileId is not { } profileId || desktop is not { Initialized: true, ConnectionId: { } connection } ||
-            mux.GetProfileFiles(profileId)?.CatalogPath is null ||
-            providerStore.GetById(profileId) is not { Status: ApiProviderProfileStatus.Active, MultiplexerEnabled: true })
+        await mux.RefreshDesktopApiUsageAsync(token).ConfigureAwait(false);
+        if (GetScope(mux) is not { } scope)
+        {
+            await DetachAsync(session.Id).ConfigureAwait(false);
             return loc.CodexDesktopBalanceStatusNoApiRoute;
+        }
 
         if (session.CodexHomePath is not { } codeHome) return loc.CodexDesktopBalanceStatusInvalidProfile;
         _attachments.TryGetValue(session.Id, out var current);
@@ -110,9 +112,7 @@ public sealed class CodexDesktopBalanceController(ICodexLaunchService launchServ
         if (CodexDesktopRendererVerifier.SelectMainRenderer(targets, endpoint.Port).Target is not { } target)
             return loc.CodexDesktopBalanceStatusWaitingForRenderer;
 
-        await mux.RefreshDefaultApiUsageAsync(connection, admission.Revision, profileId, token).ConfigureAwait(false);
-        if (GetScope(mux) is not { } scope || scope.Key.ConnectionId != connection ||
-            scope.Key.AdmissionRevision != admission.Revision || scope.Key.ProfileId != profileId)
+        if (GetScope(mux)?.Key != scope.Key)
         {
             await DetachAsync(session.Id).ConfigureAwait(false);
             return loc.CodexDesktopBalanceStatusNoApiRoute;
@@ -128,20 +128,36 @@ public sealed class CodexDesktopBalanceController(ICodexLaunchService launchServ
             _attachments.Add(session.Id, current);
         }
 
-        _billing.Schedule(scope.Provider, scope.CredentialRevision, token);
+        _ = _billing.Schedule(scope.Provider, scope.CredentialRevision, token);
         var russian = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ru";
         var result = await current.Attachment.PresentManagedAsync(scope.Key, surface =>
         {
             if (GetScope(mux) is not { } fresh || fresh.Key != scope.Key) return null;
-            var presentation = CodexDesktopBalancePresentationMapper.Create(new ActiveTarget.Api(fresh.Provider),
-                CodexDesktopBalancePresentationMapper.CreateCodeHomeFingerprint(codeHome), fresh.CredentialRevision,
-                DateTimeOffset.UtcNow);
+            var now = DateTimeOffset.UtcNow;
+            var fingerprint = CodexDesktopBalancePresentationMapper.CreateCodeHomeFingerprint(codeHome);
             if (surface == CodexDesktopUsageSurface.Native)
             {
+                if (analytics.Read(fresh.Key.ProfileId, fresh.Key.LogicalThreadId, fresh.CredentialRevision) is not { Enabled: true } snapshot ||
+                    GetScope(mux)?.Key != scope.Key) return null;
+                var presentation = CodexDesktopBalancePresentationMapper.Create(new ActiveTarget.Api(snapshot.Profile),
+                    fingerprint, fresh.CredentialRevision, now);
                 var native = CodexDesktopNativeUsagePayload.FromPresentation(presentation, russian);
-                return native is null ? null : JsonSerializer.SerializeToElement(native);
+                var report = ApiUsageAnalyticsPresentation.Create(snapshot, now, russian,
+                    fresh.Key.IsPinnedDraft, globalDefault: true);
+                native ??= new CodexDesktopNativeUsagePayload(report.Title, report.Title, new(report.Status, null), new(report.Scope, null), []);
+                return JsonSerializer.SerializeToElement(new
+                {
+                    native.Compact,
+                    native.Title,
+                    native.Primary,
+                    native.Secondary,
+                    native.Rows,
+                    Analytics = report,
+                }, RendererJson);
             }
-            var fallback = CodexDesktopBalanceRendererPayload.FromPresentation(presentation, russian);
+            var fallbackPresentation = CodexDesktopBalancePresentationMapper.Create(new ActiveTarget.Api(fresh.Provider),
+                fingerprint, fresh.CredentialRevision, now);
+            var fallback = CodexDesktopBalanceRendererPayload.FromPresentation(fallbackPresentation, russian);
             return fallback is null ? null : JsonSerializer.SerializeToElement(fallback);
         }, token).ConfigureAwait(false);
         if (GetScope(mux)?.Key != scope.Key)
@@ -154,7 +170,7 @@ public sealed class CodexDesktopBalanceController(ICodexLaunchService launchServ
 
     private ApiScope? GetScope(CodexAppServerMultiplexer mux)
     {
-        if (mux.ReadDefaultApiUsageBinding() is not { } binding ||
+        if (mux.ReadDesktopApiUsageBinding() is not { } binding ||
             providerStore.GetById(binding.Scope.ProfileId) is not { Status: ApiProviderProfileStatus.Active, MultiplexerEnabled: true } provider)
             return null;
 
@@ -162,7 +178,7 @@ public sealed class CodexDesktopBalanceController(ICodexLaunchService launchServ
         var current = apiKeyStore.GetApiKeyRevision(owner);
         if (owner != binding.CredentialReference || string.IsNullOrWhiteSpace(current) ||
             CodexProfileRevisionStore.Hash(Encoding.UTF8.GetBytes(current)) != binding.CredentialRevision ||
-            mux.ReadDefaultApiUsageBinding() != binding)
+            mux.ReadDesktopApiUsageBinding() != binding)
             return null;
         return new(binding.Scope, provider, current);
     }

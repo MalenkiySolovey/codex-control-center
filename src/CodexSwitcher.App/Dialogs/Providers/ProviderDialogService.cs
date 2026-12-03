@@ -74,6 +74,7 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
     private readonly IApiModelInventoryRefreshService? _modelRefreshService;
     private readonly IApiProviderStore? _providerStore;
     private readonly AppSettings? _settings;
+    private readonly ApiUsageAnalyticsDialog? _analytics;
 
     public ProviderDialogService(
         IDialogHost host,
@@ -83,7 +84,8 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
         IApiKeySecretStore? secretStore = null,
         IApiModelInventoryRefreshService? modelRefreshService = null,
         IApiProviderStore? providerStore = null,
-        AppSettings? settings = null) : base(host)
+        AppSettings? settings = null,
+        ApiUsageAnalyticsDialog? analytics = null) : base(host)
     {
         _paths = paths ?? throw new ArgumentNullException(nameof(paths));
         _metadataResolver = metadataResolver ?? new CodexSwitcher.Core.Providers.Services.CodexModelMetadataResolver();
@@ -92,7 +94,10 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
         _modelRefreshService = modelRefreshService;
         _providerStore = providerStore;
         _settings = settings;
+        _analytics = analytics;
     }
+
+    public Task ShowApiUsageAsync(Guid profileId) => _analytics?.ShowAsync(profileId) ?? Task.CompletedTask;
 
     public async Task<AddApiProviderResult?> PromptAddApiProviderAsync(IReadOnlyList<ProviderDescriptor> descriptors)
     {

@@ -133,7 +133,8 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<ICodexModelCatalogService>(),
             sp.GetRequiredService<AccountCredentialService>(),
             sp.GetRequiredService<IFileSystem>(),
-            sp.GetRequiredService<ISwitchboardCodexProcessRegistry>()));
+            sp.GetRequiredService<ISwitchboardCodexProcessRegistry>(),
+            sp.GetRequiredService<ApiUsageObservationCollector>()));
         services.AddSingleton<IProcessManager>(sp =>
             new CodexProcessManager(sp.GetRequiredService<ISwitchboardCodexProcessRegistry>()));
         services.AddSingleton<ICodexCapabilityCache, CodexCapabilityCache>();
@@ -321,6 +322,13 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IProviderProbeResponseMapper, ProviderProbeResponseMapper>();
         services.AddSingleton<IDeclarativeProviderInspector>(sp => new DeclarativeProviderInspector(
             genericBillingStrategies: sp.GetServices<IGenericProviderBillingStrategy>()));
+        services.AddSingleton(sp => new ApiUsageAnalyticsStore(sp.GetRequiredService<IFileSystem>(),
+            Path.Combine(paths.Root, "api-usage")));
+        services.AddSingleton<ApiUsageObservationCollector>();
+        services.AddSingleton(_ => new Llm.ProviderKit.Inspection.ProviderInspectionService());
+        services.AddSingleton<ApiUsageHistoryService>();
+        services.AddSingleton<ApiUsageAnalyticsReader>();
+        services.AddSingleton<CodexSwitcher.App.Features.CodexDesktopBalance.CodexDesktopBalanceBillingRefresh>();
         services.AddSingleton<IProviderModelCache, ProviderModelCache>();
         services.AddSingleton<IProviderInspectionService>(sp => new ProviderInspectionService(
             sp.GetRequiredService<IApiProviderStore>(),
@@ -403,6 +411,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<ICommonDialogService, CommonDialogService>();
         services.AddSingleton<IAccountDialogService, AccountDialogService>();
         services.AddSingleton<ITotpDialogService, TotpDialogService>();
+        services.AddSingleton<ApiUsageAnalyticsDialog>();
         services.AddSingleton<IProviderDialogService, ProviderDialogService>();
         services.AddSingleton<ISettingsDialogService, SettingsDialogService>();
 

@@ -664,6 +664,11 @@ public sealed partial class ShellView : UserControl
         QueueProviderMenuAction(sender, item => ViewModel.ApiProviders.RefreshBillingCommand.Execute(item));
     }
 
+    private void OnShowApiUsageClick(object sender, RoutedEventArgs e)
+    {
+        QueueProviderMenuAction(sender, item => ViewModel.ApiProviders.ShowApiUsageCommand.Execute(item));
+    }
+
     private void OnCloneApiProviderClick(object sender, RoutedEventArgs e)
     {
         QueueProviderMenuAction(sender, item => ViewModel.ApiProviders.CloneProfileCommand.Execute(item));

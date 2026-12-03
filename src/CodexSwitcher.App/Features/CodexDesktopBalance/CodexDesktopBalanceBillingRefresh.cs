@@ -4,53 +4,56 @@ using CodexSwitcher.Core.Providers.Models;
 namespace CodexSwitcher.App.Features.CodexDesktopBalance;
 
 /// <summary>Tracks the controller's bounded billing work, independently of renderer polling.</summary>
-internal sealed class CodexDesktopBalanceBillingRefresh(IProviderInspectionService inspectionService)
+public sealed class CodexDesktopBalanceBillingRefresh(IProviderInspectionService inspectionService)
 {
     private const int MaxConcurrentRefreshes = 4;
     private static readonly TimeSpan RefreshInterval = TimeSpan.FromSeconds(30);
     private readonly Dictionary<Guid, Attempt> _attempts = [];
+    private readonly object _gate = new();
 
-    public void Schedule(ApiProviderProfile profile, string credentialRevision, CancellationToken cancellationToken)
+    public Task Schedule(ApiProviderProfile profile, string credentialRevision, CancellationToken cancellationToken)
     {
-        var now = DateTimeOffset.UtcNow;
-        if (_attempts.TryGetValue(profile.Id, out var attempt) &&
-            (!attempt.Work.IsCompleted ||
-             (attempt.CredentialRevision == credentialRevision && IsRecent(now, attempt.StartedAt))))
+        if (!profile.MultiplexerEnabled || profile.Status != ApiProviderProfileStatus.Active) return Task.CompletedTask;
+        lock (_gate)
         {
-            return;
-        }
+            var now = DateTimeOffset.UtcNow;
+            if (_attempts.TryGetValue(profile.Id, out var attempt) &&
+                (!attempt.Work.IsCompleted ||
+                 (attempt.CredentialRevision == credentialRevision && IsRecent(now, attempt.StartedAt))))
+            {
+                return attempt.Work;
+            }
 
-        var snapshot = profile.LastBillingSnapshot;
-        if (snapshot is not null &&
-            snapshot.ProfileId == profile.Id &&
-            snapshot.ProviderId == profile.CatalogProviderId &&
-            snapshot.CredentialOwnerId == (profile.EndpointId ?? profile.Id) &&
-            snapshot.CredentialRevision == credentialRevision &&
-            snapshot.BaseUrl == profile.BaseUrl &&
-            snapshot.RouteId == profile.SelectedRouteId &&
-            IsRecent(now, snapshot.LastAttemptAt))
-        {
-            return;
-        }
+            var snapshot = profile.LastBillingSnapshot;
+            if ((snapshot?.AppliesTo(profile, credentialRevision) == true && IsRecent(now, snapshot.LastAttemptAt)) ||
+                _attempts.Values.Count(value => !value.Work.IsCompleted) >= MaxConcurrentRefreshes)
+            {
+                return Task.CompletedTask;
+            }
 
-        if (_attempts.Values.Count(value => !value.Work.IsCompleted) < MaxConcurrentRefreshes)
-        {
-            _attempts[profile.Id] = new(now, credentialRevision, RefreshAsync(profile.Id, cancellationToken));
+            var work = RefreshAsync(profile.Id, cancellationToken);
+            _attempts[profile.Id] = new(now, credentialRevision, work);
+            return work;
         }
     }
 
     public void Retain(IReadOnlyCollection<Guid> profileIds)
     {
-        foreach (var (id, _) in _attempts.Where(member => member.Value.Work.IsCompleted && !profileIds.Contains(member.Key)).ToArray())
+        lock (_gate)
         {
-            _attempts.Remove(id);
+            foreach (var (id, _) in _attempts.Where(member => member.Value.Work.IsCompleted && !profileIds.Contains(member.Key)).ToArray())
+            {
+                _attempts.Remove(id);
+            }
         }
     }
 
     public async Task DrainAsync()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-        try { await Task.WhenAll(_attempts.Values.Select(attempt => attempt.Work)).WaitAsync(timeout.Token).ConfigureAwait(false); }
+        Task work;
+        lock (_gate) work = Task.WhenAll(_attempts.Values.Select(attempt => attempt.Work));
+        try { await work.WaitAsync(timeout.Token).ConfigureAwait(false); }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested) { }
     }
 
@@ -58,7 +61,7 @@ internal sealed class CodexDesktopBalanceBillingRefresh(IProviderInspectionServi
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
-        try { await inspectionService.InspectAsync(profileId, timeout.Token).ConfigureAwait(false); }
+        try { await inspectionService.InspectForAnalyticsAsync(profileId, timeout.Token).ConfigureAwait(false); }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested) { }
         catch (Exception)
         {
