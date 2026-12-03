@@ -56,5 +56,12 @@ public sealed class ApiUsagePresentationTests
         Assert.Equal("Unknown", Assert.Single(observed.Rows, row => row.Label == "Cache-write tokens").Value);
         Assert.Equal("Unreported by Codex", Assert.Single(observed.Rows, row => row.Label == "Model").Value);
         Assert.Equal("23", Assert.Single(observed.Activity!).Value);
+
+        var russian = ApiUsageAnalyticsPresentation.Create(snapshot, now, russian: true);
+        Assert.Equal("Подключение чата · Fixture A", russian.Scope);
+        Assert.Equal("Подробности использования", russian.OpenLabel);
+        Assert.Equal("Период", russian.PeriodLabel);
+        Assert.Equal("7 дней", russian.Periods[1].Label);
+        Assert.Equal("9,125 USD", russian.Summary[1].Rows[0].Value);
     }
 }
