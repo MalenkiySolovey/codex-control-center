@@ -25,6 +25,8 @@ if ($LASTEXITCODE -ne 0) { throw "Pinned external package bootstrap failed." }
 if ($Version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$') {
     throw "Version '$Version' is not a valid release version."
 }
+$publishVersionArg = "-p:Version=$Version"
+$expectedFileVersion = [version](($Version -split '-', 2)[0] + '.0')
 
 $DistDir = if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
     Join-Path $RepoRoot "dist"
@@ -109,8 +111,7 @@ $publishArgs = @(
     "--self-contained", "true",
     "-p:PublishSingleFile=false",
     "-p:PublishReadyToRun=true",
-    "-p:Version=$Version",
-    "-p:InformationalVersion=$Version",
+    $publishVersionArg,
     "--no-restore",
     "-o", $StagingDir
 )
@@ -125,6 +126,7 @@ $brokerPublishArgs = @(
     "-r", "win-x64",
     "--self-contained", "true",
     "-p:PublishSingleFile=true",
+    $publishVersionArg,
     "--no-restore",
     "-o", $StagingDir
 )
@@ -140,8 +142,7 @@ $cliPublishArgs = @(
     "-r", "win-x64",
     "--self-contained", "true",
     "-p:PublishSingleFile=false",
-    "-p:Version=$Version",
-    "-p:InformationalVersion=$Version",
+    $publishVersionArg,
     "--no-restore",
     "-o", $CliPublishDir
 )
@@ -172,21 +173,25 @@ if (-not $resolvedCliPublishDir.StartsWith($stagingPrefix, [System.StringCompari
 }
 Remove-Item -LiteralPath $resolvedCliPublishDir -Recurse -Force
 
-# Verify primary executable name
-$expectedExe = Join-Path $StagingDir "CodexSwitchboard.exe"
-if (-not (Test-Path $expectedExe)) {
-    throw "Expected binary '$expectedExe' not found in publish staging directory."
+# Verify the package's own binaries. Library packages keep their pinned versions.
+foreach ($fileName in @('CodexSwitchboard.exe', 'CodexSwitchboard.dll', 'CodexSwitchboard.KeyBroker.exe',
+        'codex-switchboard.exe', 'codex-switchboard.dll')) {
+    $binaryPath = Join-Path $StagingDir $fileName
+    if (-not (Test-Path -LiteralPath $binaryPath -PathType Leaf)) {
+        throw "Expected binary '$binaryPath' not found in publish staging directory."
+    }
+    $metadata = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($binaryPath)
+    $fileVersion = [version]::new($metadata.FileMajorPart, $metadata.FileMinorPart,
+        $metadata.FileBuildPart, $metadata.FilePrivatePart)
+    $productVersion = ($metadata.ProductVersion -split '\+', 2)[0]
+    if ($fileVersion -ne $expectedFileVersion -or $productVersion -cne $Version) {
+        throw "Version mismatch for '$fileName'. Expected $Version / $expectedFileVersion, found $productVersion / $fileVersion."
+    }
+    if ($fileName.EndsWith('.dll') -and [System.Reflection.AssemblyName]::GetAssemblyName($binaryPath).Version -ne $expectedFileVersion) {
+        throw "Assembly version mismatch for '$fileName'. Expected $expectedFileVersion."
+    }
 }
-
-$expectedBrokerExe = Join-Path $StagingDir "CodexSwitchboard.KeyBroker.exe"
-if (-not (Test-Path $expectedBrokerExe)) {
-    throw "Expected binary '$expectedBrokerExe' not found in publish staging directory."
-}
-
-$expectedCliExe = Join-Path $StagingDir "codex-switchboard.exe"
-if (-not (Test-Path $expectedCliExe)) {
-    throw "Expected binary '$expectedCliExe' not found in publish staging directory."
-}
+Write-Host "Verified staged WinUI, KeyBroker, and CLI version $Version."
 
 # 5. Bundle legal & documentation files
 Write-Host "[5/8] Bundling documentation and licensing notices..." -ForegroundColor Yellow
