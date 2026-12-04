@@ -61,11 +61,20 @@ SOFTWARE.
 
 ## 2. NuGet Dependencies
 
-The following open-source NuGet packages are utilized by Codex Switchboard:
+The Windows release ZIP includes license and notice files under `licenses/<package>/<version>`. They come from the published dependency graph, the corresponding NuGet packages and pinned kit sources. The versioned source files below cover packages whose NuGet archives provide a license expression without the copyright notice.
+
+| Package version | Source license |
+| :--- | :--- |
+| Esprima `3.0.6` | [BSD-3-Clause](https://github.com/sebastienros/esprima-dotnet/blob/5b601a36aa54956768c943a676ae9d6237bed8b0/LICENSE.txt) |
+| Tomlyn `2.10.1` | [BSD-2-Clause](https://github.com/xoofx/Tomlyn/blob/6cc82dd23a2c0aefb858f92a51c1b184e2812103/license.txt) |
+| H.NotifyIcon, H.NotifyIcon.WinUI and H.GeneratedIcons.System.Drawing `2.4.1` | [MIT](https://github.com/HavenDV/H.NotifyIcon/blob/bcaaabecf16566dd910a3798fe874014e251b28d/LICENSE.md) |
+| Microsoft.Windows.SDK.NET.Ref `10.0.19041.57` | [Microsoft license URL from the NuGet package](https://aka.ms/WinSDKLicenseURL) |
+
+The following packages are used by the app or its build and tests.
 
 | Package | License | Author / Organization | URL |
 | :--- | :--- | :--- | :--- |
-| **Microsoft.WindowsAppSDK** | MIT | Microsoft Corporation | https://github.com/microsoft/WindowsAppSDK |
+| **Microsoft.WindowsAppSDK** | Package license and notices | Microsoft Corporation | https://github.com/microsoft/WindowsAppSDK |
 | **Microsoft.Windows.SDK.BuildTools** | Proprietary SDK License | Microsoft Corporation | https://www.nuget.org/packages/Microsoft.Windows.SDK.BuildTools |
 | **Microsoft.Web.WebView2** | Microsoft Software License | Microsoft Corporation | https://developer.microsoft.com/en-us/microsoft-edge/webview2/ |
 | **CommunityToolkit.Mvvm** | MIT | .NET Foundation and Contributors | https://github.com/CommunityToolkit/dotnet |

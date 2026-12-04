@@ -119,9 +119,10 @@ dotnet @publishArgs
 if ($LASTEXITCODE -ne 0) { throw "Publish failed with exit code $LASTEXITCODE" }
 
 Write-Host "Publishing self-contained KeyBroker payload..." -ForegroundColor Yellow
+$brokerProject = "$RepoRoot\src\CodexSwitchboard.KeyBroker\CodexSwitchboard.KeyBroker.csproj"
 $brokerPublishArgs = @(
     "publish",
-    "$RepoRoot\src\CodexSwitchboard.KeyBroker\CodexSwitchboard.KeyBroker.csproj",
+    $brokerProject,
     "-c", "Release",
     "-r", "win-x64",
     "--self-contained", "true",
@@ -207,6 +208,48 @@ foreach ($doc in $docFiles) {
         Copy-Item -LiteralPath $src -Destination $destination -Force
     } else {
         Write-Warning "Documentation file not found: $doc"
+    }
+}
+
+# Stage notices from the exact published dependency graphs, including the bundled broker.
+$brokerDepsFile = (& dotnet msbuild $brokerProject -nologo -getProperty:ProjectDepsFilePath `
+    -p:Configuration=Release -p:RuntimeIdentifier=win-x64 -p:SelfContained=true | Out-String).Trim()
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $brokerDepsFile -PathType Leaf)) {
+    throw 'Could not locate the KeyBroker dependency manifest for the release notices.'
+}
+$dependencyManifests = @((Join-Path $StagingDir 'CodexSwitchboard.deps.json'),
+    (Join-Path $StagingDir 'codex-switchboard.deps.json'), $brokerDepsFile)
+$packageIdentities = foreach ($dependencyManifest in $dependencyManifests) {
+    $dependencies = Get-Content -Raw -LiteralPath $dependencyManifest | ConvertFrom-Json
+    $dependencies.libraries.PSObject.Properties | Where-Object { $_.Value.type -in 'package', 'runtimepack' } |
+        ForEach-Object { $_.Name -replace '^runtimepack\.', '' }
+}
+$pinnedSources = @{}
+$kitPins = Get-Content -Raw -LiteralPath (Join-Path $RepoRoot 'eng\packages\external-kits.json') | ConvertFrom-Json
+foreach ($kit in $kitPins.kits) {
+    $pinnedSources["$($kit.packageId)/$($kit.version)"] = Join-Path $RepoRoot "artifacts\external-kits\sources\$($kit.name)-$($kit.commit)"
+}
+$noticePattern = '^(licen[cs]e|(?:third[-_. ]*party[-_. ]*)?notices?|copyright|copying)(?:\.(txt|md|rtf|html?))?$'
+foreach ($identity in ($packageIdentities | Sort-Object -Unique)) {
+    if ($identity -notmatch '^(?<id>[A-Za-z0-9][A-Za-z0-9._-]*)/(?<version>[0-9][A-Za-z0-9.+-]*)$') {
+        throw "Unexpected dependency identity '$identity' in the release manifests."
+    }
+    $packageId = $Matches.id
+    $packageVersion = $Matches.version
+    $noticePackageId = $packageId
+    if ($packageId -in 'H.GeneratedIcons.System.Drawing', 'H.NotifyIcon.WinUI') { $noticePackageId = 'H.NotifyIcon' }
+    $noticeSources = @((Join-Path $RepoRoot "third_party\release-licenses\$noticePackageId\$packageVersion"),
+        $pinnedSources[$identity], (Join-Path $env:NUGET_PACKAGES $identity.ToLowerInvariant()))
+    $notices = @(foreach ($noticeSource in $noticeSources) {
+        if ($noticeSource -and (Test-Path -LiteralPath $noticeSource -PathType Container)) {
+            Get-ChildItem -LiteralPath $noticeSource -File | Where-Object { $_.Name -match $noticePattern }
+        }
+    })
+    if ($notices.Count -eq 0) { continue }
+    $noticeDestination = Join-Path $StagingDir "licenses\$packageId\$packageVersion"
+    New-Item -ItemType Directory -Path $noticeDestination -Force | Out-Null
+    foreach ($notice in $notices) {
+        Copy-Item -LiteralPath $notice.FullName -Destination (Join-Path $noticeDestination $notice.Name) -Force
     }
 }
 
