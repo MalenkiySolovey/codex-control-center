@@ -4,9 +4,9 @@
     "net10.0-windows7.0": {
       "Codex.RuntimeKit": {
         "type": "Direct",
-        "requested": "[0.1.0-stage7.3, )",
-        "resolved": "0.1.0-stage7.3",
-        "contentHash": "jxkFwTK+oiniZaCwH05HP1WMY9anr4fBBNOe4rOUxiyPlVUs36pbhooOL1UK8aiQMg78SKq4XKXPgiPLzYq8Fw==",
+        "requested": "[0.1.0-stage7.diag1, )",
+        "resolved": "0.1.0-stage7.diag1",
+        "contentHash": "6efqlUGhqyAHtyWx+ZsUGyz9qvQH+Hv+Vxcl+kgceV0tx0NEmi1nT/dUpfSrjT2SApQ6ZwOa6u9XGowNB1Is4g==",
         "dependencies": {
           "Esprima": "3.0.6",
           "Tomlyn": "2.10.1"
@@ -52,7 +52,7 @@
         "type": "Project",
         "dependencies": {
           "ChatGpt.Accounts": "[0.1.0-preview.3, )",
-          "Codex.RuntimeKit": "[0.1.0-stage7.3, )",
+          "Codex.RuntimeKit": "[0.1.0-stage7.diag1, )",
           "Credential.VaultKit": "[0.1.0-preview.1, )",
           "Llm.ProviderKit": "[0.1.0-preview.9, )"
         }
