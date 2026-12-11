@@ -1289,11 +1289,17 @@
                             <ComboBoxItem Content="Codex CLI" />
                             <ComboBoxItem Content="Codex Desktop (experimental)" />
                         </ComboBox>
-                        <CheckBox Content="{x:Bind Loc.LaunchProfileShareChatsLabel}"
-                                  IsChecked="{x:Bind ViewModel.LaunchProfiles.ShareChatsWithMainCodex, Mode=TwoWay}"
-                                  ToolTipService.ToolTip="{x:Bind Loc.LaunchProfileShareChatsDescription}" />
-                        <TextBlock Text="{x:Bind Loc.LaunchProfileShareChatsDescription}"
-                                   TextWrapping="Wrap" FontSize="11" Opacity="0.7" />
+                        <CheckBox Content="{x:Bind Loc.LaunchProfileMainDesktopLabel}"
+                                  IsChecked="{x:Bind ViewModel.LaunchProfiles.UseMainDesktop, Mode=TwoWay}"
+                                  Visibility="{x:Bind ViewModel.LaunchProfiles.ShowDesktopRuntimeWarning, Mode=OneWay, Converter={StaticResource BoolToVis}}"
+                                  ToolTipService.ToolTip="{x:Bind Loc.LaunchProfileMainDesktopDescription}" />
+                        <StackPanel Spacing="8" Visibility="{x:Bind ViewModel.LaunchProfiles.ShowSeparateStorageOptions, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                            <CheckBox Content="{x:Bind Loc.LaunchProfileShareChatsLabel}"
+                                      IsChecked="{x:Bind ViewModel.LaunchProfiles.ShareChatsWithMainCodex, Mode=TwoWay}"
+                                      ToolTipService.ToolTip="{x:Bind Loc.LaunchProfileShareChatsDescription}" />
+                            <TextBlock Text="{x:Bind Loc.LaunchProfileShareChatsDescription}"
+                                       TextWrapping="Wrap" FontSize="11" Opacity="0.7" />
+                        </StackPanel>
                         <CheckBox Content="{x:Bind Loc.LaunchProfileManagedWorkspace}"
                                   IsChecked="{x:Bind ViewModel.LaunchProfiles.UseManagedWorkspace, Mode=TwoWay}"
                                   ToolTipService.ToolTip="{x:Bind Loc.LaunchProfileManagedWorkspaceDescription}"
@@ -1323,9 +1329,10 @@
                                 </DataTemplate>
                             </ComboBox.ItemTemplate>
                         </ComboBox>
+                        <!-- Keep the administrative default-connection command for future global switching. -->
                         <Button Content="{x:Bind Loc.LaunchProfileUseForNewChats}"
                                 Command="{x:Bind ViewModel.LaunchProfiles.UseSelectedForNewChatsCommand}"
-                                Visibility="{x:Bind ViewModel.LaunchProfiles.HasRunningMultiplexer, Mode=OneWay, Converter={StaticResource BoolToVis}}" />
+                                Visibility="Collapsed" />
                         <StackPanel Spacing="6" Visibility="{x:Bind ViewModel.LaunchProfiles.ShowApiModel, Mode=OneWay, Converter={StaticResource BoolToVis}}">
                             <TextBlock Text="Exact API model slug" />
                             <TextBox Text="{x:Bind ViewModel.LaunchProfiles.Model, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"

@@ -34,6 +34,8 @@ public sealed class CodexLaunchProfile
     public string? Model { get; set; }
     public bool UseManagedWorkspace { get; set; }
     public bool UseMultipleProviders { get; set; }
+    /// <summary>Starts the regular Desktop profile over the main Codex conversation storage.</summary>
+    public bool UseMainDesktop { get; set; }
     /// <summary>
     /// Shares Codex conversation/session storage and SQLite state with the main Codex home.
     /// Credentials, provider configuration, and Desktop user data remain profile-scoped.
@@ -73,8 +75,8 @@ public sealed record CodexLaunchSession(
     public string? DesiredConfigurationRevision { get; init; }
     public CodexProfileRevisionState? ProfileRevisionState { get; init; }
     public bool UseMultipleProviders { get; init; }
+    public string? DesktopUserDataDirectory { get; init; }
 
-    public string RuntimeLabel => RuntimeKind == CodexLaunchRuntimeKind.Desktop
-        ? "Codex Desktop · Experimental"
-        : "Codex CLI";
+    public string RuntimeLabel => DesktopUserDataDirectory is not null ? "Main Codex Desktop" :
+        RuntimeKind == CodexLaunchRuntimeKind.Desktop ? "Codex Desktop · Experimental" : "Codex CLI";
 }

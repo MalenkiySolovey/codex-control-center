@@ -15,7 +15,7 @@ The repository preserves history from Codex Switchboard. The inherited `v0.3.0` 
 
 ## Overview
 
-Launch Profiles starts isolated Codex CLI and Desktop sessions. With a compatible Desktop build, a managed workspace can route chats through enabled ChatGPT accounts and Responses-compatible API profiles. The default connection applies to new chats, and each existing chat has its own connection. Codex owns the editor, permissions, native account view, and general settings.
+**Launch Profiles** starts Codex CLI and Desktop. For the regular Windows Store profile, create a Desktop launch profile with **Main Codex window** selected, close the regular window, and launch the profile from Control Center. Your usual local history is available in that window. Use **Chat** under the editor to choose an enabled ChatGPT or API connection for that chat. The chat keeps its history and paused Goal when you switch after a turn finishes. The connection selected in the launch profile is the starting choice for new chats.
 
 Control Center stores credentials and optional per-account TOTP secrets locally with Windows DPAPI. Its cards display account limits and any API balance and usage data available for the selected connection.
 

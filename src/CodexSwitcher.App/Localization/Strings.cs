@@ -103,6 +103,13 @@ public sealed class Strings
         "A sessão ativa do Codex será encerrada e a janela será reaberta. As contas salvas, credenciais do cofre e dados 2FA do Control Center serão preservados. Você fará login manualmente no Codex.",
         "The live Codex session will be signed out and Desktop reopened. Saved Control Center accounts, vault credentials, and 2FA data will be preserved. You will sign in manually in Codex.");
     public string OpenCodexSignInConfirmButton => S("Preparar login", "Prepare sign-in");
+    public string LaunchProfileMainDesktopLabel => R("Основное окно Codex", "Main Codex window");
+    public string LaunchProfileMainDesktopDescription => R(
+        "Открывает основное окно с привычными чатами и выбором подключения в каждом чате. Перед первым запуском закройте обычное окно Codex.",
+        "Opens the main window with its existing chats and per-chat connections. Close the regular Codex window before the first launch.");
+    public string LaunchProfileMainDesktopStarted => R(
+        "Основное окно Codex запущено с переключением подключения в чатах.",
+        "The main Codex window started with per-chat connections.");
     public string TrayTooltip => AppName;
     public string TrayTooltipModeLabel => S("Informações no ícone da bandeja", "Tray icon tooltip");
     private string R(string ru, string en) => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("ru", StringComparison.OrdinalIgnoreCase) ? ru : en;

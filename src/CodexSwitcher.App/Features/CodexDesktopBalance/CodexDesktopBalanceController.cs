@@ -105,7 +105,8 @@ public sealed class CodexDesktopBalanceController(ICodexLaunchService launchServ
         if (installation is null) return loc.CodexDesktopBalanceStatusDesktopUnavailable;
         if (!CodexDesktopBalanceCompatibilityPolicy.IsSupportedVersion(installation.Version))
             return loc.CodexDesktopBalanceStatusUnsupportedVersion;
-        if (!CodexDesktopDebugEndpoint.TryReadManagedProfile(Path.Combine(codeHome, "user-data"), installation.ExecutablePath,
+        if (!CodexDesktopDebugEndpoint.TryReadManagedProfile(
+                session.DesktopUserDataDirectory ?? Path.Combine(codeHome, "user-data"), installation.ExecutablePath,
                 session.ProcessId, session.StartedAt, ListenerOwner, out var endpoint) || endpoint is null)
             return loc.CodexDesktopBalanceStatusRestartProfile;
         var targets = await Transport.GetTargetsAsync(endpoint, token).ConfigureAwait(false);

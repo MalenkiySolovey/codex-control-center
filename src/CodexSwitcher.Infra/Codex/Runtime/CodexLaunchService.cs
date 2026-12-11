@@ -262,6 +262,9 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         CodexProfileConfiguration.ValidateLaunchArguments(arguments);
         var workingDirectory = CodexProcessLauncher.ResolveWorkingDirectory(profile.WorkingDirectory);
         var home = GetHomePath(profile);
+        var mainHome = profile.UseMainDesktop
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex") : null;
+        var mainDesktopData = profile.UseMainDesktop ? ResolveMainDesktopData(desktopInstallation!) : null;
         if (_fs.FileExists(GetManifestPath(home)) || _fs.FileExists(CodexRuntimeAuthFile.GetPath(home)))
         {
             throw new InvalidOperationException(
@@ -439,9 +442,20 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             model = revision.Settings?.Model;
             if (profile.UseManagedWorkspace)
             {
-                var workspace = new CodexManagedWorkspace(_paths.ManagedWorkspaceDir);
-                _fs.CreateDirectory(workspace.RootDirectory);
-                WindowsSecretDirectory.RestrictToCurrentUser(workspace.RootDirectory);
+                var workspaceRoot = mainHome is null ? _paths.ManagedWorkspaceDir : Path.Combine(_paths.Root, "main-workspace");
+                CodexProfileFiles.ValidateLocalPath(workspaceRoot);
+                _fs.CreateDirectory(workspaceRoot);
+                WindowsSecretDirectory.RestrictToCurrentUser(workspaceRoot);
+                var workspace = mainHome is null ? new CodexManagedWorkspace(workspaceRoot) :
+                    new CodexManagedWorkspace(workspaceRoot, mainHome, ResolveMainSqliteHome(mainHome));
+                if (mainHome is not null)
+                {
+                    // The private native workers must be able to read and preserve stored Goals from the main history.
+                    var workspaceConfig = Path.Combine(workspaceRoot, "config.toml");
+                    CodexProfileFiles.ValidateLocalPath(workspaceConfig);
+                    if (!_fs.FileExists(workspaceConfig))
+                        _fs.WriteAllTextAtomic(workspaceConfig, "[features]\ngoals = true\n");
+                }
                 // Native workers append per-connection and generation directories. Keep their Windows
                 // SQLite temporary files out of the longer composite Desktop launch-home path.
                 var workerDirectory = Path.Combine(_paths.TempRoot, "workers", profile.Id.ToString("N"));
@@ -454,16 +468,16 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                     var store = new CodexProfileRevisionStore(_paths.ManagedProfileRevisionsDir, _paths.CatalogsDir, _fs);
                     var desktopVersion = desktopInstallation!.Version;
                     multiplexerContext = new(store, desktopVersion, ReadRuntimeIdentity(executable, desktopVersion),
-                        connection.ProfileId, profile.Model);
+                        connection.ProfileId, profile.Model, workspace.RootDirectory, mainHome);
                     var connections = ReadMultiplexerRegistrations(multiplexerContext);
-                    var selected = ReadMultiplexerDefault(connection.ProfileId, connections);
+                    var selected = ReadMultiplexerDefault(multiplexerContext, connections);
                     _fs.WriteAllTextAtomic(Path.Combine(home, "config.toml"),
                         CodexIsolatedConfig.Render(new CodexIsolatedConfig(null)));
                     backend = await CodexManagedDesktopBackend.StartMultiplexerAsync(desktopInstallation, workspace, store,
                         connections, selected, workingDirectory, workerDirectory, observer, cancellationToken).ConfigureAwait(false);
                     if (_usageCollector is not null && backend.Multiplexer is { } usageMux)
                         usageMux.ApiTokenUsageObserved += _usageCollector.Observe;
-                    if (selected is null) PersistMultiplexerDefault(null);
+                    if (selected is null) PersistMultiplexerDefault(multiplexerContext, null);
                 }
                 else backend = provider is null
                     ? await CodexManagedDesktopBackend.StartOfficialAsync(desktopInstallation!, workspace, revision.Store,
@@ -509,6 +523,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                 SourceConfigurationHash = revision.Revision?.SourceHash,
                 UseManagedWorkspace = profile.UseManagedWorkspace,
                 UseMultipleProviders = profile.UseMultipleProviders,
+                DesktopUserDataDirectory = mainDesktopData?.PhysicalDirectory,
                 ProfileName = profile.Name.Trim(),
                 CredentialName = credentialName,
                 Model = model,
@@ -540,13 +555,14 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             using (await _processRegistry.AcquireProcessLifecycleLeaseAsync(cancellationToken).ConfigureAwait(false))
             {
                 startedProcess = CodexProcessLauncher.Start(new CodexProcessLaunchOptions(
-                    executable, arguments, workingDirectory, home, sharedSqliteHome,
+                    executable, arguments, workingDirectory, mainHome ?? home, sharedSqliteHome,
                     ApiKeyEnvironmentVariable: ApiKeyEnvironmentVariable,
                     DesktopInstallation: desktopInstallation,
                     EnableLoopbackDebugging: desktopInstallation is not null,
                     DesktopSupervisorProcessId: manifest.DesktopExitSupervisor?.ProcessId)
                 {
                     ManagedBackend = backend,
+                    DesktopUserDataDirectory = mainDesktopData?.LaunchDirectory,
                 });
                 RegisterLaunchProcess(startedProcess, profile.RuntimeKind);
             }
@@ -561,6 +577,18 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             state.Backend = backend;
             state.MultiplexerContext = multiplexerContext;
             backend?.BindDesktop(startedProcess);
+            if (mainDesktopData is not null)
+            {
+                // Starting into an already open regular user-data profile can hand off to
+                // the original process. Own the App Server handshake before reporting success.
+                using var ready = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                ready.CancelAfter(TimeSpan.FromMinutes(2));
+                try { await backend!.WaitForDesktopAsync(ready.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    throw new InvalidOperationException("The main Codex window did not connect. Close that window before starting the managed main profile.");
+                }
+            }
 
             await PersistLaunchManifestAsync(home, manifest, CancellationToken.None).ConfigureAwait(false);
             lock (_sync)
@@ -1137,10 +1165,15 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         return Convert.ToHexStringLower(SHA256.HashData(stream));
     }
 
+    private Task BindManagedChatGptAsync(CodexProfileRevision revision, ICodexAppServerRequests worker,
+        CancellationToken cancellationToken) => BindManagedChatGptAsync(revision, worker, cancellationToken, null);
+
     private async Task BindManagedChatGptAsync(CodexProfileRevision revision, ICodexAppServerRequests worker,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, string? mainHome)
     {
-        var blob = _vault.LoadBlob(revision.CredentialReference);
+        var account = _accountRegistry.Find(revision.CredentialReference)
+            ?? throw new UnauthorizedAccessException("The bound ChatGPT credential is unavailable.");
+        var blob = LoadManagedAuthorization(account, mainHome);
         try
         {
             var accountId = AuthJsonReader.TryRead(blob)?.AccountId;
@@ -1159,7 +1192,8 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
     }
 
     private CodexProfileRevision PrepareCurrentRevision(CodexProfileFiles files, CodexProfileRevisionStore store,
-        CodexProfileRevision initial, CodexIsolatedConfig startup, string? launchModel, CodexManagedDesktopBackend? backend)
+        CodexProfileRevision initial, CodexIsolatedConfig startup, string? launchModel, CodexManagedDesktopBackend? backend,
+        string? mainHome = null)
     {
         if (backend?.IsBoundAuthorizationRejected == true)
             throw new UnauthorizedAccessException("The bound ChatGPT authorization needs renewal.");
@@ -1168,12 +1202,12 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         string authorization;
         if (startup.Provider is null)
         {
-            if (_accountRegistry.Find(files.ProfileId) is not { IsActive: false } account || !_vault.Exists(files.ProfileId))
+            if (_accountRegistry.Find(files.ProfileId) is not { } account || !HasManagedAccountCredential(account, mainHome))
             {
                 throw new UnauthorizedAccessException("The bound ChatGPT credential is unavailable.");
             }
 
-            var blob = _vault.LoadBlob(files.ProfileId);
+            var blob = LoadManagedAuthorization(account, mainHome);
             try { authorization = VerifyManagedAccount(account, blob); }
             finally { CryptographicOperations.ZeroMemory(blob); }
         }
@@ -1240,14 +1274,37 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
 
     private void OnProfileRevisionChanged(object? sender, EventArgs args) => PublishSessionsChanged();
 
-    private string ResolveMainSqliteHome()
+    private sealed record MainDesktopData(string LaunchDirectory, string PhysicalDirectory);
+
+    private static MainDesktopData ResolveMainDesktopData(CodexDesktopInstallation installation)
+    {
+        // This is the regular Electron profile of the currently qualified Store build.
+        if (installation.PackageFamilyName != "OpenAI.Codex_2p2nqsd0c76g0" ||
+            (installation.Version != new Version(26, 1201, 5006, 0) && installation.Version != new Version(26, 1209, 2433, 0)))
+            throw new NotSupportedException("The main Desktop profile path is unverified for this Codex build.");
+
+        var packaged = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Packages", installation.PackageFamilyName, "LocalCache", "Roaming", "Codex", "web", "Codex");
+        var regular = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "Codex", "web", "Codex");
+        var path = File.Exists(Path.Combine(packaged, "Local State")) ? packaged : regular;
+        CodexProfileFiles.ValidateLocalPath(path);
+        if (!File.Exists(Path.Combine(path, "Local State")))
+            throw new DirectoryNotFoundException("The main Codex Desktop profile was not found.");
+        // Use the ordinary Electron path for its single-instance lock. Outside the Store
+        // process, read its listener record from the physical MSIX profile.
+        return new(regular, path);
+    }
+
+    private string ResolveMainSqliteHome(string? primaryHome = null)
     {
         try
         {
-            var configPath = _paths.Codex.ConfigTomlPath;
+            var codexHome = primaryHome ?? _paths.Codex.CodexHome;
+            var configPath = Path.Combine(codexHome, "config.toml");
             var config = _fs.FileExists(configPath) ? _fs.ReadAllText(configPath) : null;
-            return CodexSqliteHome.Resolve(_paths.Codex.CodexHome, config,
-                Environment.GetEnvironmentVariable(CodexSqliteHome.EnvironmentVariable));
+            return CodexSqliteHome.Resolve(codexHome, config,
+                primaryHome is null ? Environment.GetEnvironmentVariable(CodexSqliteHome.EnvironmentVariable) : null);
         }
         catch (Exception ex) when (ex is not CodexLaunchProfileSharingException)
         {
@@ -1345,7 +1402,14 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         {
             throw new InvalidOperationException("The managed workspace requires a Desktop launch with its own native storage.");
         }
-        if (profile.UseMultipleProviders && (!profile.UseManagedWorkspace || string.IsNullOrWhiteSpace(profile.WorkingDirectory)))
+        if (profile.UseMainDesktop && (profile.RuntimeKind != CodexLaunchRuntimeKind.Desktop || !profile.UseMultipleProviders ||
+            profile.ShareChatsWithMainCodex || !string.IsNullOrWhiteSpace(profile.Arguments)))
+        {
+            throw new InvalidOperationException("The main Codex window requires a multi-provider Desktop profile without custom launch arguments.");
+        }
+
+        if (profile.UseMultipleProviders && (!profile.UseManagedWorkspace ||
+            (!profile.UseMainDesktop && string.IsNullOrWhiteSpace(profile.WorkingDirectory))))
             throw new InvalidOperationException("A multi-provider launch requires the managed workspace and an explicit project directory.");
     }
 
@@ -1371,6 +1435,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         SourceConfigurationHash = manifest.SourceConfigurationHash,
         ProfileRevisionState = manifest.UseManagedWorkspace ? CodexProfileRevisionState.RuntimeUnverified : null,
         UseMultipleProviders = manifest.UseMultipleProviders,
+        DesktopUserDataDirectory = manifest.DesktopUserDataDirectory,
     };
 
     private CodexLaunchRuntimeKind ResolveRuntimeKind(LaunchManifest manifest, string home)
@@ -1428,6 +1493,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         public Guid LaunchProfileId { get; set; }
         public bool UseManagedWorkspace { get; set; }
         public bool UseMultipleProviders { get; set; }
+        public string? DesktopUserDataDirectory { get; set; }
         public CodexLaunchTargetKind TargetKind { get; set; }
         public Guid CredentialProfileId { get; set; }
         public Guid? CredentialOwnerId { get; set; }
