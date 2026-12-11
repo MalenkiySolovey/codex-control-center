@@ -523,7 +523,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                 SourceConfigurationHash = revision.Revision?.SourceHash,
                 UseManagedWorkspace = profile.UseManagedWorkspace,
                 UseMultipleProviders = profile.UseMultipleProviders,
-                DesktopUserDataDirectory = mainDesktopData?.PhysicalDirectory,
+                DesktopUserDataDirectory = mainDesktopData,
                 ProfileName = profile.Name.Trim(),
                 CredentialName = credentialName,
                 Model = model,
@@ -562,7 +562,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                     DesktopSupervisorProcessId: manifest.DesktopExitSupervisor?.ProcessId)
                 {
                     ManagedBackend = backend,
-                    DesktopUserDataDirectory = mainDesktopData?.LaunchDirectory,
+                    DesktopUserDataDirectory = mainDesktopData,
                 });
                 RegisterLaunchProcess(startedProcess, profile.RuntimeKind);
             }
@@ -1274,9 +1274,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
 
     private void OnProfileRevisionChanged(object? sender, EventArgs args) => PublishSessionsChanged();
 
-    private sealed record MainDesktopData(string LaunchDirectory, string PhysicalDirectory);
-
-    private static MainDesktopData ResolveMainDesktopData(CodexDesktopInstallation installation)
+    private static string ResolveMainDesktopData(CodexDesktopInstallation installation)
     {
         // This is the regular Electron profile of the currently qualified Store build.
         if (installation.PackageFamilyName != "OpenAI.Codex_2p2nqsd0c76g0" ||
@@ -1291,9 +1289,17 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         CodexProfileFiles.ValidateLocalPath(path);
         if (!File.Exists(Path.Combine(path, "Local State")))
             throw new DirectoryNotFoundException("The main Codex Desktop profile was not found.");
-        // Use the ordinary Electron path for its single-instance lock. Outside the Store
-        // process, read its listener record from the physical MSIX profile.
-        return new(regular, path);
+        // A direct launch inherits no MSIX file virtualization from Explorer. Give Chromium
+        // the physical profile so it uses the same files and lock as the ordinary Store launch.
+        var lockPath = Path.Combine(path, "lockfile");
+        CodexProfileFiles.ValidateLocalPath(lockPath);
+        try { using var desktopLock = File.Open(lockPath, FileMode.Open, FileAccess.Read, FileShare.None); }
+        catch (FileNotFoundException) { }
+        catch (IOException exception) when ((exception.HResult & 0xFFFF) is 32 or 33)
+        {
+            throw new InvalidOperationException("Close the regular Codex window before launching this profile.", exception);
+        }
+        return path;
     }
 
     private string ResolveMainSqliteHome(string? primaryHome = null)
