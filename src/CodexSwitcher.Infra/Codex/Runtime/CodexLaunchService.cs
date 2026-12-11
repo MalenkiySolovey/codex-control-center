@@ -1166,10 +1166,10 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
     }
 
     private Task BindManagedChatGptAsync(CodexProfileRevision revision, ICodexAppServerRequests worker,
-        CancellationToken cancellationToken) => BindManagedChatGptAsync(revision, worker, cancellationToken, null);
+        CancellationToken cancellationToken) => BindManagedChatGptAsync(revision, worker, null, cancellationToken);
 
     private async Task BindManagedChatGptAsync(CodexProfileRevision revision, ICodexAppServerRequests worker,
-        CancellationToken cancellationToken, string? mainHome)
+        string? mainHome, CancellationToken cancellationToken)
     {
         var account = _accountRegistry.Find(revision.CredentialReference)
             ?? throw new UnauthorizedAccessException("The bound ChatGPT credential is unavailable.");

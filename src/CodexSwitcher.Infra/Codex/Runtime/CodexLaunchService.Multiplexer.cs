@@ -106,7 +106,7 @@ public sealed partial class CodexLaunchService
         }
     }
 
-    private IReadOnlyList<CodexManagedConnectionLabel> ReadManagedLabels(MultiplexerContext context)
+    private List<CodexManagedConnectionLabel> ReadManagedLabels(MultiplexerContext context)
     {
         var profiles = new List<CodexManagedConnectionLabel>();
         foreach (var provider in _providerStore.GetAll())
@@ -215,7 +215,7 @@ public sealed partial class CodexLaunchService
         {
             Files = files,
             BindAuthorizationAsync = configuration.Provider is null
-                ? (revision, worker, token) => BindManagedChatGptAsync(revision, worker, token, mainHome) : null,
+                ? (revision, worker, token) => BindManagedChatGptAsync(revision, worker, mainHome, token) : null,
         };
 
     private static string MultiplexerDefaultPath(MultiplexerContext context) =>
