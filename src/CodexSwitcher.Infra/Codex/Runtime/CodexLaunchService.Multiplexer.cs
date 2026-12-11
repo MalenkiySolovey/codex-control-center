@@ -156,13 +156,19 @@ public sealed partial class CodexLaunchService
         var owner = provider.EndpointId ?? provider.Id;
         var keyRevision = _apiKeyStore.GetApiKeyRevision(owner);
         var policy = EffectiveToolPolicy.Resolve(provider);
-        var catalog = _catalogService.FindPublishedProfileModelCatalog(provider, policy);
         var launchModel = context.LaunchProfileId == files.ProfileId ? context.LaunchModel : null;
         var model = string.IsNullOrWhiteSpace(launchModel) ? provider.GetEffectiveSelectedModel() : launchModel;
-        if (string.IsNullOrWhiteSpace(model) || string.IsNullOrWhiteSpace(keyRevision) || catalog is null)
-            throw new InvalidDataException("This API connection has no verified key or published model catalog.");
+        if (string.IsNullOrWhiteSpace(model) || string.IsNullOrWhiteSpace(keyRevision))
+            throw new InvalidDataException("This API connection has no verified key or selected model.");
 
         provider.TransportOverrides?.Validate();
+        // Catalogs are versioned by runtime and credential revision. Build the current catalog
+        // from the saved model settings when the regular Store window starts after an update.
+        var catalog = context.MainCodexHome is null
+            ? _catalogService.FindPublishedProfileModelCatalog(provider, policy)
+            : _catalogService.EnsureProfileModelCatalog(provider, toolPolicy: policy);
+        if (catalog is null)
+            throw new InvalidDataException("This API connection has no published model catalog.");
         var command = new CodexCredentialCommand(_keyBrokerInstaller.EnsureInstalled(),
             ["--key-id", owner.ToString("D"), "--revision", keyRevision]);
         var route = BuildProfileRoute(provider, policy, command);
