@@ -563,6 +563,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                 {
                     ManagedBackend = backend,
                     DesktopUserDataDirectory = mainDesktopData,
+                    UseRegisteredDesktopActivation = profile.UseMainDesktop,
                 });
                 RegisterLaunchProcess(startedProcess, profile.RuntimeKind);
             }
@@ -1278,7 +1279,8 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
     {
         // This is the regular Electron profile of the currently qualified Store build.
         if (installation.PackageFamilyName != "OpenAI.Codex_2p2nqsd0c76g0" ||
-            (installation.Version != new Version(26, 1201, 5006, 0) && installation.Version != new Version(26, 1209, 2433, 0)))
+            (installation.Version != new Version(26, 1201, 5006, 0) && installation.Version != new Version(26, 1209, 2433, 0) &&
+             installation.Version != new Version(26, 1209, 2770, 0)))
             throw new NotSupportedException("The main Desktop profile path is unverified for this Codex build.");
 
         var packaged = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -1289,8 +1291,8 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         CodexProfileFiles.ValidateLocalPath(path);
         if (!File.Exists(Path.Combine(path, "Local State")))
             throw new DirectoryNotFoundException("The main Codex Desktop profile was not found.");
-        // A direct launch inherits no MSIX file virtualization from Explorer. Give Chromium
-        // the physical profile so it uses the same files and lock as the ordinary Store launch.
+        // Use the physical user-data path for both the registered launch and the host's
+        // listener verification. It shares the Chromium lock with the ordinary Store launch.
         var lockPath = Path.Combine(path, "lockfile");
         CodexProfileFiles.ValidateLocalPath(lockPath);
         try { using var desktopLock = File.Open(lockPath, FileMode.Open, FileAccess.Read, FileShare.None); }
