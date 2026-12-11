@@ -264,7 +264,10 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         var home = GetHomePath(profile);
         var mainHome = profile.UseMainDesktop
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex") : null;
-        var mainDesktopData = profile.UseMainDesktop ? ResolveMainDesktopData(desktopInstallation!) : null;
+        string? mainDesktopData = null;
+        string? mainDesktopStartupPath = null;
+        if (profile.UseMainDesktop)
+            (mainDesktopData, mainDesktopStartupPath) = ResolveMainDesktopData(desktopInstallation!);
         if (_fs.FileExists(GetManifestPath(home)) || _fs.FileExists(CodexRuntimeAuthFile.GetPath(home)))
         {
             throw new InvalidOperationException(
@@ -562,7 +565,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                     DesktopSupervisorProcessId: manifest.DesktopExitSupervisor?.ProcessId)
                 {
                     ManagedBackend = backend,
-                    DesktopUserDataDirectory = mainDesktopData,
+                    DesktopUserDataDirectory = mainDesktopStartupPath,
                     UseRegisteredDesktopActivation = profile.UseMainDesktop,
                 });
                 RegisterLaunchProcess(startedProcess, profile.RuntimeKind);
@@ -1275,7 +1278,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
 
     private void OnProfileRevisionChanged(object? sender, EventArgs args) => PublishSessionsChanged();
 
-    private static string ResolveMainDesktopData(CodexDesktopInstallation installation)
+    private static (string DataPath, string StartupPath) ResolveMainDesktopData(CodexDesktopInstallation installation)
     {
         // This is the regular Electron profile of the currently qualified Store build.
         if (installation.PackageFamilyName != "OpenAI.Codex_2p2nqsd0c76g0" ||
@@ -1291,8 +1294,8 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         CodexProfileFiles.ValidateLocalPath(path);
         if (!File.Exists(Path.Combine(path, "Local State")))
             throw new DirectoryNotFoundException("The main Codex Desktop profile was not found.");
-        // Use the physical user-data path for both the registered launch and the host's
-        // listener verification. It shares the Chromium lock with the ordinary Store launch.
+        // Windows redirects the regular Chromium startup path into the package's LocalCache.
+        // The host checks the physical profile's existing lock and renderer listener.
         var lockPath = Path.Combine(path, "lockfile");
         CodexProfileFiles.ValidateLocalPath(lockPath);
         try { using var desktopLock = File.Open(lockPath, FileMode.Open, FileAccess.Read, FileShare.None); }
@@ -1301,7 +1304,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         {
             throw new InvalidOperationException("Close the regular Codex window before launching this profile.", exception);
         }
-        return path;
+        return (path, regular);
     }
 
     private string ResolveMainSqliteHome(string? primaryHome = null)
