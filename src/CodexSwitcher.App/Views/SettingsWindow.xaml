@@ -110,7 +110,7 @@
                         BorderThickness="1" CornerRadius="8" Padding="20">
                     <StackPanel Spacing="12">
                         <TextBlock Text="Preferences" FontSize="16" FontWeight="SemiBold" />
-                        <ToggleSwitch Header="Always confirm before switching accounts"
+                        <ToggleSwitch Header="Always confirm before switching accounts" Visibility="Collapsed"
                                       IsOn="{x:Bind ViewModel.AlwaysConfirmSwitch, Mode=TwoWay}" />
                         <TextBlock Text="{x:Bind ViewModel.Loc.CodexDesktopBalanceStatusLabel}"
                                    FontSize="12" FontWeight="SemiBold" />
@@ -145,8 +145,8 @@
                     </StackPanel>
                 </Border>
 
-                <!-- Floating quick-switch overlay for a foreground Codex Desktop window -->
-                <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                <!-- Keep the global quick-switch preferences for future reactivation. Global switch shortcuts are not registered now. -->
+                <Border Visibility="Collapsed" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                         BorderThickness="1" CornerRadius="8" Padding="20">
                     <StackPanel Spacing="12">
@@ -171,8 +171,8 @@
                     </StackPanel>
                 </Border>
 
-                <!-- Direct account/provider quick-switch shortcuts -->
-                <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                <!-- Retain direct account/provider shortcut settings alongside the dormant switch implementation. -->
+                <Border Visibility="Collapsed" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                         BorderThickness="1" CornerRadius="8" Padding="20">
                     <StackPanel Spacing="12">

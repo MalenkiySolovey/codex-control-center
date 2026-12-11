@@ -107,7 +107,7 @@ public sealed class GlobalHotkeyService : IGlobalHotkeyService
                 catch { /* Persisted preference is retried next launch; the UI reflects actual state. */ }
             }
 
-            if (_settings.QuickSwitchOverlayEnabled)
+            if (GlobalSwitchUi.IsEnabled && _settings.QuickSwitchOverlayEnabled)
             {
                 try { SetQuickSwitchOverlayEnabled(true); }
                 catch { /* Keep startup usable; settings reports the registration state. */ }
@@ -154,7 +154,7 @@ public sealed class GlobalHotkeyService : IGlobalHotkeyService
                 continue;
             }
 
-            if (!_settings.QuickSwitchHotkeysEnabled)
+            if (!GlobalSwitchUi.IsEnabled || !_settings.QuickSwitchHotkeysEnabled)
             {
                 statusBySlot[slot] = new(slot, false, "Disabled");
                 continue;

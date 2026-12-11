@@ -467,9 +467,9 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
             Host.OwnerWindow,
             _loc.ProviderDialogTitle,
             panel,
-            _loc.SaveAndSwitch,
+            GlobalSwitchUi.IsEnabled ? _loc.SaveAndSwitch : _loc.Save,
             _loc.Cancel,
-            _loc.SaveOnly);
+            GlobalSwitchUi.IsEnabled ? _loc.SaveOnly : null);
 
         bool isPrimary = false;
         CodexModelOverrides? extractedModel = null;
@@ -543,7 +543,7 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
                     DiscoveredModels = discoveredModelsList,
                     CompatibilityLevel = probedCompatibilityLevel,
                     LastProbeReport = probedReport,
-                    SaveAndSwitch = isPrimary,
+                    SaveAndSwitch = GlobalSwitchUi.IsEnabled && isPrimary,
                 };
             }
             return null;

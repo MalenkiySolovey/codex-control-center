@@ -73,7 +73,8 @@
                                     PlaceholderText="{x:Bind Loc.SearchPlaceholder}" QueryIcon="Find"
                                     Text="{x:Bind ViewModel.Accounts.SearchText, Mode=TwoWay}"
                                     Visibility="{x:Bind ViewModel.Accounts.ShowEmptyState, Mode=OneWay, Converter={StaticResource InvBoolToVis}}" />
-                    <Button Style="{StaticResource CompactToolbarButtonStyle}"
+                    <!-- The main Codex sign-in entry signs out the global session. Retain the command for future global switching. -->
+                    <Button Style="{StaticResource CompactToolbarButtonStyle}" Visibility="Collapsed"
                             Command="{x:Bind ViewModel.Accounts.OpenCodexSignInCommand}"
                             ToolTipService.ToolTip="{x:Bind Loc.OpenCodexSignInTooltip}">
                         <StackPanel Orientation="Horizontal" Spacing="6">
@@ -267,7 +268,7 @@
                     </StackPanel>
                     <Button Grid.Column="2"
                             Click="OnSelectChatGptTabClick"
-                            Visibility="{x:Bind ViewModel.Routing.IsRoutingActiveToApi, Mode=OneWay, Converter={StaticResource BoolToVis}}"
+                            Visibility="Collapsed"
                             FontSize="11"
                             Padding="8,3">
                         <StackPanel Orientation="Horizontal" Spacing="6">
@@ -590,8 +591,9 @@
                                                       IsChecked="{x:Bind MultiplexerEnabled, Mode=OneWay}"
                                                       ToolTipService.ToolTip="{x:Bind MultiplexerAvailabilityHint}"
                                                       Click="OnAccountAvailabilityClick" />
+                                            <!-- Keep the existing global switch handler and CanSwitch policy for future development. -->
                                             <Button Click="OnSwitchClick" Background="Transparent" Padding="6,3"
-                                                    Visibility="{x:Bind CanSwitch, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                                                    Visibility="Collapsed">
                                                 <TextBlock Text="{x:Bind SwitchLabel}" FontSize="12" />
                                             </Button>
                                             <Border VerticalAlignment="Center" Padding="10,6"
@@ -991,8 +993,8 @@
                                                 </StackPanel>
                                             </Button>
 
-                                            <!-- Continue Chat (cross-provider thread fork) -->
-                                            <Button Click="OnContinueOnClick"
+                                            <!-- Continue Chat remains implemented for future use. Select a connection inside the chat in the current UI. -->
+                                            <Button Click="OnContinueOnClick" Visibility="Collapsed"
                                                     IsEnabled="{x:Bind HasSecret, Mode=OneWay}"
                                                     ToolTipService.ToolTip="{x:Bind ContinueOnTooltip}">
                                                 <StackPanel Orientation="Horizontal" Spacing="6">
@@ -1001,9 +1003,9 @@
                                                 </StackPanel>
                                             </Button>
 
-                                            <!-- Switch Button -->
+                                            <!-- The global API switch is hidden. Retain its handler and eligibility for future development. -->
                                             <Button Click="OnSwitchApiClick" Background="Transparent" Padding="6,3"
-                                                    IsEnabled="{x:Bind CanSwitch, Mode=OneWay}">
+                                                    Visibility="Collapsed" IsEnabled="{x:Bind CanSwitch, Mode=OneWay}">
                                                 <TextBlock Text="{x:Bind SwitchLabel}" FontSize="12" />
                                             </Button>
 
