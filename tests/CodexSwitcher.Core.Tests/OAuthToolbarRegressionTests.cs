@@ -55,7 +55,7 @@ public sealed class OAuthToolbarRegressionTests
         (string?)button.Descendants().FirstOrDefault(element => element.Name.LocalName == "TextBlock")?.Attribute("Text");
 
     [Fact]
-    public void ToolbarShowsSeparateOAuthAndCodexSignInActions()
+    public void ToolbarShowsIndependentOAuthAndRetainsHiddenGlobalCodexSignIn()
     {
         var shell = XDocument.Load(Path.Combine(RepositoryRoot, "src", "CodexSwitcher.App", "Views", "ShellView.xaml"));
         var toolbar = shell.Descendants().Single(element =>
@@ -89,7 +89,7 @@ public sealed class OAuthToolbarRegressionTests
         Assert.Equal("{x:Bind ViewModel.Accounts.OpenCodexSignInCommand}", ButtonCommand(codexSignIn));
         Assert.NotEqual(ButtonCommand(oauth), ButtonCommand(codexSignIn));
         Assert.Null(oauth.Attribute("Visibility"));
-        Assert.Null(codexSignIn.Attribute("Visibility"));
+        Assert.Equal("Collapsed", (string?)codexSignIn.Attribute("Visibility"));
         Assert.Null(codexSignIn.Attribute("Background"));
         Assert.Equal("{x:Bind Loc.SignInOAuthTooltip}", (string?)oauth.Attribute("ToolTipService.ToolTip"));
         Assert.Equal("{x:Bind Loc.OpenCodexSignInTooltip}", (string?)codexSignIn.Attribute("ToolTipService.ToolTip"));
