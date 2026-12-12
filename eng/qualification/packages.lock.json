@@ -26,7 +26,7 @@
         "type": "Project",
         "dependencies": {
           "ChatGpt.Accounts": "[0.1.0-preview.3, )",
-          "Codex.RuntimeKit": "[0.1.0-stage7.main6, )",
+          "Codex.RuntimeKit": "[0.1.0-stage7.rev7config1, )",
           "Credential.VaultKit": "[0.1.0-preview.1, )",
           "Llm.ProviderKit": "[0.1.0-preview.9, )"
         }
@@ -34,7 +34,7 @@
       "codexswitcher.infra": {
         "type": "Project",
         "dependencies": {
-          "Codex.RuntimeKit": "[0.1.0-stage7.main6, )",
+          "Codex.RuntimeKit": "[0.1.0-stage7.rev7config1, )",
           "CodexSwitcher.Core": "[1.0.0, )",
           "Credential.VaultKit": "[0.1.0-preview.1, )",
           "Llm.ProviderKit": "[0.1.0-preview.9, )"
@@ -44,13 +44,13 @@
         "type": "CentralTransitive",
         "requested": "[0.1.0-preview.3, )",
         "resolved": "0.1.0-preview.3",
-        "contentHash": "R2AN9RV3ijKJX3I8AavSaJ/1O1y+GgqkexzL0hs0jbozRZrAi/CI6eRih1fStvNZOnAqtE8SnyzdmboTxpU7zA=="
+        "contentHash": "Mca99XoZyWpsWuf2spjfP90n16B7HCuhbOR4fuQPS73OCNAZJelj9oeNgZv1o8ROWZUX+MByRiX1HReWd5mTGQ=="
       },
       "Codex.RuntimeKit": {
         "type": "CentralTransitive",
-        "requested": "[0.1.0-stage7.main6, )",
-        "resolved": "0.1.0-stage7.main6",
-        "contentHash": "2MJgipJUyAZPgFcOE1HTtSTvEFqLYEzGqaY8E90ZiwMk5g9WEmRi6kQcB8OnuTqoqV5L1Nr3Dg4oI/WAoJMGpA==",
+        "requested": "[0.1.0-stage7.rev7config1, )",
+        "resolved": "0.1.0-stage7.rev7config1",
+        "contentHash": "pLeUER8nXIM//UFR/ibU6BB+Gr1UmGMRBSyLIBBjymIa5/6rQOTGeumMwfCSGIWOfBQdhj4QdPbnX47xrHBcWQ==",
         "dependencies": {
           "Esprima": "3.0.6",
           "Tomlyn": "2.10.1"

@@ -1281,6 +1281,11 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         CodexCredentialCommand? credentialCommand, Guid owner, string authorization, string executable, Version? desktopVersion)
     {
         var route = provider is null ? null : BuildProfileRoute(provider, toolPolicy, credentialCommand);
+        if (provider is not null && ApiProviderLegacyModelDefaults.CanImport(provider))
+        {
+            ImportLegacyModelDefaults(connection, provider);
+            modelOverrides = null;
+        }
         var trusted = new CodexIsolatedConfig(model, route, modelOverrides, catalogPath, sharedSqliteHome)
         {
             DesktopVersion = desktopVersion,
@@ -1377,7 +1382,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             {
                 Model = selected,
                 Provider = route,
-                ModelOverrides = inventory?.UserOverrides ?? provider.ModelOverrides,
+                ModelOverrides = ApiProviderLegacyModelDefaults.CanImport(provider) ? null : inventory?.UserOverrides ?? provider.ModelOverrides,
                 CatalogPath = catalog,
             };
         }
@@ -1389,6 +1394,15 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         }
 
         return store.Prepare(files, trusted, initial.CredentialReference, credential, initial.RouteRevision, initial.RuntimeIdentity);
+    }
+
+    private void ImportLegacyModelDefaults(CodexProfileFiles files, ApiProviderProfile profile)
+    {
+        var result = CodexLegacyModelDefaults.Import(files, profile.ModelOverrides);
+        if (result.ExternalEditKept)
+            PublishWarning("An external config.toml edit won over the legacy model settings import. The current file and migration receipt were kept.");
+        else if (result.RetainedKeys.Count > 0)
+            PublishWarning($"Existing config.toml settings took priority over legacy model defaults ({string.Join(", ", result.RetainedKeys)}). The legacy values were kept in the profile's migration receipt.");
     }
 
     private static string ProfileCredentialRevision(string authorization) =>

@@ -290,7 +290,7 @@ public class SwitchboardCodexProcessRegistryTests
             .BuildServiceProvider();
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        async Task LaunchAndStopAsync(ICodexLaunchService launches, string? explicitEffort = null)
+        async Task LaunchAndStopAsync(ICodexLaunchService launches, long? context, long? compact, string? explicitEffort = null)
         {
             published.Clear();
             var session = await launches.LaunchAsync(profile, timeout.Token);
@@ -301,6 +301,8 @@ public class SwitchboardCodexProcessRegistryTests
                 Assert.Equal("synthetic chat", File.ReadAllText(chat));
                 var effective = CodexProfileConfiguration.ReadModelSettings(File.ReadAllText(Path.Combine(home, "config.toml")));
                 Assert.Equal(explicitEffort, effective.ReasoningEffort);
+                Assert.Equal(context, effective.ContextWindow);
+                Assert.Equal(compact, effective.AutoCompactTokenLimit);
                 var profileFiles = paths.GetCodexProfileFiles(profile.CredentialProfileId, api: true);
                 using var catalog = JsonDocument.Parse(File.ReadAllText(profileFiles.CatalogPath!));
                 Assert.Equal("medium", catalog.RootElement.GetProperty("models")[0].GetProperty("default_reasoning_level").GetString());
@@ -333,6 +335,7 @@ public class SwitchboardCodexProcessRegistryTests
                     BaseUrl = "https://example.invalid/v1",
                     StableCodexProviderId = ApiProviderProfile.GenerateStableCodexProviderId(id),
                     SelectedModel = "deepseek-v4.1-flash",
+                    ModelOverrides = new CodexModelOverrides { ContextWindowTokens = 300000, AutoCompactTokenLimit = 244800 },
                     ModelInventory = new ApiProviderModelInventory
                     {
                         Models = [new ApiProviderModelItem
@@ -346,15 +349,22 @@ public class SwitchboardCodexProcessRegistryTests
             }
 
             var launches = services.GetRequiredService<ICodexLaunchService>();
-            await LaunchAndStopAsync(launches);
+            var firstFiles = paths.GetCodexProfileFiles(profile.CredentialProfileId, api: true);
+            firstFiles.EnsureConfiguration();
+            File.AppendAllText(firstFiles.ConfigurationPath, "\nmodel_context_window = 272000 # keep manual override\n");
+            await LaunchAndStopAsync(launches, context: 272000, compact: 244800);
             profile.CredentialProfileId = secondProviderId;
-            await LaunchAndStopAsync(launches);
+            await LaunchAndStopAsync(launches, context: 300000, compact: 244800);
+            Assert.Contains("272000 # keep manual override", File.ReadAllText(firstFiles.ConfigurationPath));
         }
 
         var userConfig = paths.GetCodexProfileFiles(secondProviderId, api: true).ConfigurationPath;
-        File.AppendAllText(userConfig, "\nmodel_reasoning_effort = \"low\"\n");
+        var replacement = userConfig + ".editor";
+        var catalogReference = File.ReadLines(userConfig).Single(line => line.StartsWith("model_catalog_json = ", StringComparison.Ordinal));
+        File.WriteAllText(replacement, $"{catalogReference}\nmodel_context_window = 260000\nmodel_reasoning_effort = \"low\"\n");
+        File.Move(replacement, userConfig, overwrite: true);
         using var restarted = CreateServices();
-        await LaunchAndStopAsync(restarted.GetRequiredService<ICodexLaunchService>(), explicitEffort: "low");
+        await LaunchAndStopAsync(restarted.GetRequiredService<ICodexLaunchService>(), context: 260000, compact: null, explicitEffort: "low");
         Assert.Equal(home, Assert.Single(Directory.EnumerateDirectories(paths.LaunchHomesDir)));
     }
 

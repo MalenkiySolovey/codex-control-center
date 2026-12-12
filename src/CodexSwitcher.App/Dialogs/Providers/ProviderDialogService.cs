@@ -457,7 +457,7 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
         panel.Children.Add(modelCombo);
 
         var advanced = new ApiProviderAdvancedSettingsControlGroup(null, null, _loc, _metadataResolver);
-        advanced.AttachTo(panel);
+        advanced.AttachTo(panel, editModelDefaults: false);
 
         modelCombo.SelectionChanged += (_, _) => advanced.UpdateModelContextHint(GetSelectedModelString());
         modelCombo.TextSubmitted += (_, _) => advanced.UpdateModelContextHint(GetSelectedModelString());
@@ -1442,9 +1442,35 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
         panel.Children.Add(compatibilityInfoBar);
         panel.Children.Add(inventoryExpander);
 
-        advancedSettings = new ApiProviderAdvancedSettingsControlGroup(profile.ModelOverrides, profile.TransportOverrides, _loc, _metadataResolver);
+        var modelDefaultsInToml = ApiProviderLegacyModelDefaults.CanImport(profile);
+        if (modelDefaultsInToml)
+        {
+            var openConfig = new Button { Content = _loc.ProfileOpenConfig, HorizontalAlignment = HorizontalAlignment.Left };
+            openConfig.Click += (_, _) =>
+            {
+                try
+                {
+                    var files = _paths.GetCodexProfileFiles(profile.Id, api: true);
+                    files.EnsureConfiguration();
+                    CodexProfileFiles.ValidateLocalPath(files.ConfigurationPath);
+                    using var editorProcess = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(files.ConfigurationPath)
+                    {
+                        UseShellExecute = true,
+                    });
+                }
+                catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or
+                    System.ComponentModel.Win32Exception)
+                {
+                    errorBar.Title = _loc.ProfileFilesFailed;
+                    errorBar.IsOpen = true;
+                }
+            };
+            panel.Children.Add(openConfig);
+        }
+        advancedSettings = new ApiProviderAdvancedSettingsControlGroup(modelDefaultsInToml ? null : profile.ModelOverrides,
+            profile.TransportOverrides, _loc, _metadataResolver);
         RenderInventory();
-        advancedSettings.AttachTo(panel);
+        advancedSettings.AttachTo(panel, editModelDefaults: !modelDefaultsInToml);
         advancedSettings.UpdateModelContextHint(GetSelectedModelString());
 
         var editor = new ProviderEditorDialog(
@@ -1573,7 +1599,7 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
                 return false;
             }
 
-            extractedModel = m;
+            extractedModel = modelDefaultsInToml ? profile.ModelOverrides : m;
             extractedTransport = t;
 
             // If a new key was entered in the passwordBox, rotate it
@@ -2453,13 +2479,23 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
             }
         }
 
-        public void AttachTo(Panel parent)
+        public void AttachTo(Panel parent, bool editModelDefaults)
         {
-            parent.Children.Add(ContextPresetCombo);
-            parent.Children.Add(CustomContextBox);
-            parent.Children.Add(UnverifiedContextWarning);
-            parent.Children.Add(AutoCompactBox);
-            parent.Children.Add(CompactScopeCombo);
+            if (editModelDefaults)
+            {
+                parent.Children.Add(ContextPresetCombo);
+                parent.Children.Add(CustomContextBox);
+                parent.Children.Add(UnverifiedContextWarning);
+                parent.Children.Add(AutoCompactBox);
+                parent.Children.Add(CompactScopeCombo);
+            }
+            else if (Expander.Content is StackPanel transportPanel)
+            {
+                transportPanel.Children.Remove(ReasoningEffortCombo);
+                transportPanel.Children.Remove(ReasoningSummaryCombo);
+                transportPanel.Children.Remove(VerbosityCombo);
+                transportPanel.Children.Remove(ToolOutputLimitBox);
+            }
             parent.Children.Add(Expander);
         }
 

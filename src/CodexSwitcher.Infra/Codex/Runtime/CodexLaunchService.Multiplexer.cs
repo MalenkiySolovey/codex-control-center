@@ -174,7 +174,13 @@ public sealed partial class CodexLaunchService
             ["--key-id", owner.ToString("D"), "--revision", keyRevision]);
         var route = BuildProfileRoute(provider, policy, command);
         var modelEntry = provider.ModelInventory?.Models.FirstOrDefault(item => item.Slug == model);
-        var configuration = new CodexIsolatedConfig(model, route, modelEntry?.UserOverrides ?? provider.ModelOverrides, catalog)
+        var legacy = modelEntry?.UserOverrides ?? provider.ModelOverrides;
+        if (ApiProviderLegacyModelDefaults.CanImport(provider))
+        {
+            ImportLegacyModelDefaults(files, provider);
+            legacy = null;
+        }
+        var configuration = new CodexIsolatedConfig(model, route, legacy, catalog)
         {
             DesktopVersion = context.DesktopVersion,
         };

@@ -83,6 +83,7 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
     private readonly IAppBusyService _busyService;
     private readonly IProviderCompatibilityProbeService? _probeService;
     private readonly IUiDispatcher _dispatcher;
+    private readonly AppPaths? _paths;
     private readonly CancellationTokenSource _cts = new();
 
     public ObservableCollection<ApiProviderItemViewModel> Items { get; } = [];
@@ -131,8 +132,10 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
         IProviderInspectionService? providerInspectionService = null,
         ICodexModelCatalogService? modelCatalogs = null,
         ICodexLaunchService? managedLaunches = null,
-        ApiUsageHistoryService? usageHistory = null)
+        ApiUsageHistoryService? usageHistory = null,
+        AppPaths? paths = null)
     {
+        _paths = paths;
         _apiProviderStore = apiProviderStore ?? throw new ArgumentNullException(nameof(apiProviderStore));
         _modelRefreshService = modelRefreshService ?? throw new ArgumentNullException(nameof(modelRefreshService));
         _modelCatalogs = modelCatalogs;
@@ -381,6 +384,17 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
         }
 
         _apiProviderStore.Save(profile);
+
+        try
+        {
+            _paths?.GetCodexProfileFiles(profile.Id, api: true).EnsureConfiguration();
+        }
+        catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            ShowInfo(Loc.ProviderDialogTitle, Loc.ProfileFilesFailed, InfoBarSeverity.Warning);
+            TargetStateChanged?.Invoke(this, EventArgs.Empty);
+            return;
+        }
 
         if (result.SaveAndSwitch)
         {
