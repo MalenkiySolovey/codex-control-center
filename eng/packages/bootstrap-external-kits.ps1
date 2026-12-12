@@ -39,7 +39,9 @@ $artifactsRoot = Join-Path $repoRoot 'artifacts'
 $sourceRoot = Join-Path $artifactsRoot 'external-kits\sources'
 $feedRoot = Join-Path $artifactsRoot 'local-packages'
 $nugetConfig = Join-Path $artifactsRoot 'external-kits\NuGet.Config'
-$systemTempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
+$userTempRoot = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)) 'Temp'
+[IO.Directory]::CreateDirectory($userTempRoot) | Out-Null
+$systemTempRoot = [IO.Path]::GetFullPath($userTempRoot).TrimEnd('\')
 New-Item -ItemType Directory -Path $sourceRoot -Force | Out-Null
 New-Item -ItemType Directory -Path $feedRoot -Force | Out-Null
 
