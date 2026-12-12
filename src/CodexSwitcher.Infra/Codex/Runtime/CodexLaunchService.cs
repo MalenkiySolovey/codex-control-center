@@ -360,6 +360,8 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         string? mainDesktopStartupPath = null;
         if (profile.UseMainDesktop)
             (mainDesktopData, mainDesktopStartupPath) = ResolveMainDesktopData(desktopInstallation!);
+        using var mainDesktopLease = mainDesktopData is null ? null : MainCodexDesktopLease.Acquire(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
         if (_fs.FileExists(GetManifestPath(home)) || _fs.FileExists(CodexRuntimeAuthFile.GetPath(home)))
         {
             throw new InvalidOperationException(
@@ -658,6 +660,12 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             await PersistLaunchManifestAsync(home, manifest, cancellationToken).ConfigureAwait(false);
             using (await _processRegistry.AcquireProcessLifecycleLeaseAsync(cancellationToken).ConfigureAwait(false))
             {
+                if (mainDesktopData is not null)
+                {
+                    // A regular Store launch does not participate in the CCC lease and may
+                    // have opened the Electron profile while the managed backend was preparing.
+                    EnsureMainDesktopProfileAvailable(mainDesktopData);
+                }
                 startedProcess = CodexProcessLauncher.Start(new CodexProcessLaunchOptions(
                     executable, arguments, workingDirectory, mainHome ?? home, sharedSqliteHome,
                     ApiKeyEnvironmentVariable: ApiKeyEnvironmentVariable,
@@ -699,6 +707,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             await PersistLaunchManifestAsync(home, manifest, CancellationToken.None).ConfigureAwait(false);
             lock (_sync)
             {
+                state.MainDesktopLease = mainDesktopLease?.TransferToSession();
                 _sessions.Add(sessionId, state);
             }
 
@@ -781,6 +790,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                     retainedState.MainDesktopReady = false;
                     lock (_sync)
                     {
+                        retainedState.MainDesktopLease ??= mainDesktopLease?.TransferToSession();
                         _sessions[manifest.SessionId] = retainedState;
                     }
 
@@ -1162,6 +1172,8 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             {
                 _sessions.Remove(state.Manifest.SessionId);
             }
+            state.MainDesktopLease?.Dispose();
+            state.MainDesktopLease = null;
 
             state.IsCompleted = true;
             state.Process.Dispose();
@@ -1403,8 +1415,13 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         if (!File.Exists(Path.Combine(path, "Local State")))
             throw new DirectoryNotFoundException("The main Codex Desktop profile was not found.");
         // Windows redirects the regular Chromium startup path into the package's LocalCache.
-        // The host checks the physical profile's existing lock and renderer listener.
-        var lockPath = Path.Combine(path, "lockfile");
+        EnsureMainDesktopProfileAvailable(path);
+        return (path, regular);
+    }
+
+    internal static void EnsureMainDesktopProfileAvailable(string physicalUserDataDirectory)
+    {
+        var lockPath = Path.Combine(physicalUserDataDirectory, "lockfile");
         CodexProfileFiles.ValidateLocalPath(lockPath);
         try { using var desktopLock = File.Open(lockPath, FileMode.Open, FileAccess.Read, FileShare.None); }
         catch (FileNotFoundException) { }
@@ -1412,7 +1429,6 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         {
             throw new InvalidOperationException("Close the regular Codex window before launching this profile.", exception);
         }
-        return (path, regular);
     }
 
     private string ResolveMainSqliteHome(string? primaryHome = null)
@@ -1598,6 +1614,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         public bool Recovered { get; init; }
         public bool MainDesktopReady { get; set; }
         public IDisposable? ProfileLock { get; set; } = profileLock;
+        public FileStream? MainDesktopLease { get; set; }
         public SemaphoreSlim CompletionGate { get; } = new(1, 1);
         public bool IsCompleted { get; set; }
         public bool WatcherAttached { get; set; }

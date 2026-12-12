@@ -103,7 +103,7 @@ public partial class App : Application
         {
             _host.Services.GetRequiredService<IAppNotificationService>().ShowError(
                 "Could not open the main Codex window",
-                "Check the main Desktop profile and whether the regular Codex window is open. Use your original Codex shortcut for a regular launch.");
+                "Check the main Desktop profile and whether Codex is already open or managed by another Control Center. Use your original Codex shortcut for a regular launch.");
             MainWindowInstance?.BringToFront();
         }
     }
