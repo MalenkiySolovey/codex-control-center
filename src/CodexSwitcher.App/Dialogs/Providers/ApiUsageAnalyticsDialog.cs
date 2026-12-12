@@ -27,7 +27,7 @@ public sealed class ApiUsageAnalyticsDialog(IDialogHost host, ApiUsageAnalyticsR
             {
                 Title = Strings.Current.ApiUsageLabel,
                 Content = Text("API usage is temporarily unavailable", "Статистика API временно недоступна"),
-                CloseButtonText = Strings.Current.Close,
+                CloseButtonText = Text("Close", "Закрыть"),
                 XamlRoot = host.XamlRoot,
             };
             await failure.ShowAsync();
@@ -37,7 +37,7 @@ public sealed class ApiUsageAnalyticsDialog(IDialogHost host, ApiUsageAnalyticsR
         var report = ApiUsageAnalyticsPresentation.Create(initial, DateTimeOffset.UtcNow, russian);
         using var lifetime = new CancellationTokenSource();
         var status = Line(string.Empty);
-        var content = new StackPanel { Spacing = 10, MinWidth = 340, MaxWidth = 540 };
+        var content = new StackPanel { Spacing = 10, MaxWidth = 540 };
         var period = new ComboBox { Header = report.PeriodLabel, SelectedIndex = 1 };
         foreach (var choice in report.Periods) period.Items.Add(choice.Label);
         period.SelectedIndex = 1;
@@ -47,8 +47,20 @@ public sealed class ApiUsageAnalyticsDialog(IDialogHost host, ApiUsageAnalyticsR
             Header = Text("Collect Codex token usage for this API profile", "Собирать токены Codex для этого профиля API"),
             IsOn = initial.Collection?.Enabled == true,
         };
-        var refresh = new Button { Content = Strings.Current.RefreshButton, IsEnabled = initial.Enabled };
-        var erase = new Button { Content = Text("Clear saved usage", "Удалить сохранённую статистику") };
+        var erase = new Button { Content = Text("Clear local usage", "Удалить локальную статистику") };
+        var confirmErase = new Button { Content = Text("Clear", "Удалить") };
+        var cancelErase = new Button { Content = Text("Cancel", "Отмена") };
+        var eraseConfirmation = new StackPanel
+        {
+            Spacing = 8,
+            Visibility = Visibility.Collapsed,
+            Children =
+            {
+                Line(Text("Clear local usage for this profile? Chats and provider history will not be changed.",
+                    "Удалить локальную статистику этого профиля? Чаты и история провайдера не изменятся.")),
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { confirmErase, cancelErase } },
+            },
+        };
         var disconnect = new Button { Content = Text("Disconnect account history", "Отключить историю аккаунта") };
         var origin = new TextBlock { TextWrapping = TextWrapping.Wrap };
         var user = new TextBox { Header = Text("New API user ID", "ID пользователя New API") };
@@ -63,23 +75,48 @@ public sealed class ApiUsageAnalyticsDialog(IDialogHost host, ApiUsageAnalyticsR
         };
         content.Children.Add(status);
         content.Children.Add(period);
-        content.Children.Add(new ScrollViewer { Content = body, MaxHeight = 370, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
-        content.Children.Add(local);
-        content.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { refresh, erase } });
+        content.Children.Add(body);
         content.Children.Add(connect);
         content.Children.Add(disconnect);
-        var dialog = new ContentDialog { XamlRoot = host.XamlRoot, Title = report.Title, Content = content, CloseButtonText = Strings.Current.Close };
+        content.Children.Add(local);
+        content.Children.Add(erase);
+        content.Children.Add(eraseConfirmation);
+        var root = host.XamlRoot;
+        var scroller = new ScrollViewer
+        {
+            Content = content,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollMode = ScrollMode.Disabled,
+        };
+        void FitBody() => scroller.MaxHeight = Math.Max(48, Math.Min(560, root.Size.Height - 160));
+        FitBody();
+        void OnRootChanged(XamlRoot _, XamlRootChangedEventArgs __) => FitBody();
+        var dialog = new ContentDialog
+        {
+            XamlRoot = root,
+            Title = report.Title,
+            Content = scroller,
+            PrimaryButtonText = Text("Refresh", "Обновить"),
+            CloseButtonText = Text("Close", "Закрыть"),
+        };
         var busy = false;
+        var refreshAvailable = initial.Enabled;
         var providerOrigin = string.Empty;
         Render(initial);
 
         period.SelectionChanged += (_, _) => ReadAndRender();
         local.Toggled += (_, _) => Change(() => store.SetLocalCollection(profileId, local.IsOn));
-        erase.Click += (_, _) => Change(() =>
+        erase.Click += (_, _) =>
         {
-            store.ClearLocalHistory(profileId);
-            history.Clear(profileId, disconnect: false);
-        });
+            eraseConfirmation.Visibility = Visibility.Visible;
+            confirmErase.Focus(FocusState.Programmatic);
+        };
+        cancelErase.Click += (_, _) => DismissErase();
+        confirmErase.Click += (_, _) =>
+        {
+            Change(() => store.ClearLocalHistory(profileId));
+            DismissErase();
+        };
         disconnect.Click += (_, _) => Change(() => history.Clear(profileId, disconnect: true));
         authorize.Click += (_, _) => Change(() =>
         {
@@ -95,14 +132,23 @@ public sealed class ApiUsageAnalyticsDialog(IDialogHost host, ApiUsageAnalyticsR
             connect.IsExpanded = false;
             ReadAndRender();
         }, refreshView: false);
-        refresh.Click += async (_, _) =>
+        dialog.Opened += async (_, _) => await RefreshAsync();
+        dialog.PrimaryButtonClick += async (_, args) =>
         {
-            if (busy || reader.Read(profileId) is not { Enabled: true } current) return;
+            args.Cancel = true;
+            await RefreshAsync();
+        };
+
+        async Task RefreshAsync()
+        {
+            if (busy || lifetime.IsCancellationRequested) return;
             busy = true;
-            refresh.IsEnabled = false;
+            dialog.IsPrimaryButtonEnabled = false;
             status.Text = Text("Refreshing API usage…", "Обновляется статистика API…");
             try
             {
+                if (reader.Read(profileId) is not { } current) { ShowUnavailable(); return; }
+                if (!current.Enabled) { Render(current); return; }
                 var now = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
                 var days = ApiUsageAnalyticsPresentation.PeriodDays[Math.Max(0, period.SelectedIndex)];
                 var quota = current.CredentialRevision is { } revision
@@ -115,15 +161,23 @@ public sealed class ApiUsageAnalyticsDialog(IDialogHost host, ApiUsageAnalyticsR
             finally
             {
                 busy = false;
-                if (!lifetime.IsCancellationRequested) refresh.IsEnabled = current.Enabled;
+                if (!lifetime.IsCancellationRequested) dialog.IsPrimaryButtonEnabled = refreshAvailable;
             }
-        };
+        }
 
+        root.Changed += OnRootChanged;
         try { await dialog.ShowAsync(); }
         finally
         {
+            root.Changed -= OnRootChanged;
             credential.Password = string.Empty;
             await lifetime.CancelAsync();
+        }
+
+        void DismissErase()
+        {
+            eraseConfirmation.Visibility = Visibility.Collapsed;
+            erase.Focus(FocusState.Programmatic);
         }
 
         void Change(Action change, bool refreshView = true)
@@ -152,7 +206,8 @@ public sealed class ApiUsageAnalyticsDialog(IDialogHost host, ApiUsageAnalyticsR
         {
             var presentation = ApiUsageAnalyticsPresentation.Create(snapshot, DateTimeOffset.UtcNow, russian);
             status.Text = $"{presentation.Scope}\n{presentation.Status}";
-            refresh.IsEnabled = snapshot.Enabled && !busy;
+            refreshAvailable = snapshot.Enabled;
+            dialog.IsPrimaryButtonEnabled = refreshAvailable && !busy;
             var hasOrigin = ApiUsageHistoryService.TryGetHttpsOrigin(snapshot.Profile.BaseUrl, out providerOrigin);
             origin.Text = Text($"Read this account's logs from {providerOrigin}", $"Читать историю аккаунта с {providerOrigin}");
             connect.Visibility = hasOrigin && snapshot.Enabled && !snapshot.AccountHistory.IsConfigured ? Visibility.Visible : Visibility.Collapsed;

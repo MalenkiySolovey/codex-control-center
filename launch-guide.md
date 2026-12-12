@@ -1,25 +1,13 @@
-# Codex Control Center: companion shortcut
+# Codex Control Center: запуск
 
-This is a local release candidate, not the public `v1.0.0` release. The companion shortcut opens the installed Microsoft Store Codex through a running Control Center instance. It does not replace the original `Codex.lnk`, patch the Store package, or intercept the Start menu.
+## Основной Codex
 
-## Safe setup
+Открывайте установленный Codex исходным ярлыком `Codex.lnk`. Интеграция с Control Center при таком запуске ещё не прошла приёмку: не ожидайте, что обычный Codex автоматически получит маршрутизацию чатов.
 
-1. Use an independent terminal to confirm that the Store Codex window is idle, has no active turn or Goal, and is not already owned by another Control Center instance.
-2. Extract this package to a dedicated directory. Use an existing Control Center settings directory containing its `settings.json`; do not point the shortcut at a new empty store unless you intend to configure it separately.
-3. Install the separate companion shortcut from the extracted directory:
+Не устанавливайте дополнительный ярлык для штатной работы. Control Center не заменяет исходный ярлык и не меняет пакет Microsoft Store. Прежние записи «Основное окно Codex» сохраняются в настройках для отката, но не отображаются в Launch Profiles.
 
-   ```powershell
-   .\Install-CodexMainShortcut.ps1 -ControlCenterExe (Join-Path $PWD 'CodexSwitchboard.exe') -ControlCenterHome '<existing settings directory>'
-   ```
+## Дополнительные профили
 
-4. Open `Codex (CCC).lnk` only after the idle check. A second activation should foreground the existing managed primary window rather than create another Desktop or worker.
+Launch Profiles предназначен для дополнительных экземпляров Codex CLI и Desktop. Запускайте сборку из отдельной папки. Для Control Center и старого Switchboard используйте разные хранилища `CODEXSWITCHBOARD_HOME`; не открывайте один набор настроек двумя экземплярами.
 
-The candidate serializes primary Desktop ownership across Control Center instances and rechecks the native Store lock immediately before a managed launch. These guards do not replace the idle and ownership checks required before working with an existing user profile.
-
-## Acceptance boundary
-
-The original Store shortcut and Store package are left unchanged. Native Send, visible PNG selection and delivery, real-provider qualification, and the final public release remain separate acceptance steps unless the candidate evidence explicitly records them as passed.
-
-## Rollback
-
-After the managed session is idle, remove only `Codex (CCC).lnk`. Use the unchanged original `Codex.lnk` or the Start menu to return to the normal Store launch path.
+Перед обновлением штатно завершите только принадлежащие Control Center неактивные сеансы. Сохраните резервную копию папки настроек и предыдущую версию. Не удаляйте данные Codex, чтобы запустить профиль повторно.

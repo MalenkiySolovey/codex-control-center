@@ -15,7 +15,7 @@ The repository preserves history from Codex Switchboard. The inherited `v0.3.0` 
 
 ## Overview
 
-**Launch Profiles** starts Codex CLI and Desktop. **Main Codex window** is intended to open the registered Microsoft Store app with its existing Desktop profile and local history. Use **Chat** under the editor to choose an enabled ChatGPT account or API connection for an individual chat. An idle transfer preserves accessible history and the paused Goal when the destination is compatible. The launch profile sets the starting connection for new chats, not the native global sign-in. See [the companion shortcut setup](#test-the-main-codex-shortcut) for the current validation boundary.
+**Launch Profiles** starts additional Codex CLI and Desktop instances only. In a supported managed Desktop session, use **Chat** under the editor to choose an enabled ChatGPT account or API connection for an individual chat. An idle transfer preserves accessible history and the paused Goal when the destination is compatible. The launch profile sets the starting connection for new chats, not the native global sign-in.
 
 Control Center stores credentials and optional per-account TOTP secrets locally with Windows DPAPI. Its cards display account limits and any API balance and usage data available for the selected connection.
 
@@ -94,7 +94,7 @@ Global account/API switching and its hotkeys are deferred. The separate **Contin
 
 ## Runtime Compatibility Matrix
 
-CLI account and quota features use App Server capability detection. Managed Desktop checks the Store build, bundled CLI, and renderer. Use the original Store shortcut when those checks fail. The Stage 7 shortcut candidate targets Store Codex `26.1209.2770.0` and bundled CLI `0.177.1`. Windows shortcut creation has been checked locally; primary-window launch and repeat activation, native Send, and end-to-end provider qualification through the shortcut are still pending.
+CLI account and quota features use App Server capability detection. Managed Desktop checks the Store build, bundled CLI, and renderer. Opening the stock Store app through its original shortcut is not yet verified as a managed session.
 
 Reasoning levels depend on the model, provider, and native picker. Max has been exercised with synthetic profiles. Ultra is available only on eligible native combinations. Provider history and key quota coverage vary by route.
 
@@ -191,19 +191,9 @@ The repository's Windows package is a self-contained ZIP. For a published releas
 
 Before an upgrade, stop managed sessions and use the tray's **Exit** command. Back up the application data directory and retain the prior extracted version. Launch the new version from a separate program directory. For rollback, exit the new version. If the data format changed, restore the backup to the original data directory before launching the previous executable. Give concurrently running Control Center and legacy Switchboard instances distinct `CODEXSWITCHBOARD_HOME` directories. The Storage section lists both data layouts.
 
-### Test the main Codex shortcut
+### Main Codex
 
-1. Use an existing Control Center settings directory with known ownership. Do not open a second Control Center against settings used by another build, or use a store that manages a protected session. Identify the idle primary Store window before closing it; do not stop an active turn or Goal.
-2. In Control Center, configure exactly one Desktop launch profile with **Main Codex window**, the managed workspace, multiple providers, and no custom launch arguments. Use only approved account/API connections.
-3. From the extracted package directory, install the separate test shortcut. The directory passed to the script must contain the existing `settings.json` for this Control Center instance.
-
-   ```powershell
-   .\Install-CodexMainShortcut.ps1 -ControlCenterExe (Join-Path $PWD 'CodexSwitchboard.exe') -ControlCenterHome '<existing Control Center settings directory>'
-   ```
-
-4. Open **Codex (CCC)** after the verified idle primary window has closed normally. For acceptance, confirm the original projects and history, then open the companion a second time and verify that it focuses the same managed window without a second Desktop or App Server. Verify the per-chat route with a native Send, not just the selector.
-
-The script does not replace `Codex.lnk`. To undo the test, end only the verified idle managed primary session, remove `Codex (CCC).lnk`, and use the unchanged shortcut or Start menu to open regular Codex. The Start menu is not intercepted. Do not replace the original shortcut before this path passes acceptance.
+Keep using the original `Codex.lnk` for the installed Store app. No companion shortcut is required or recommended. The previous **Main Codex window** entries are kept in settings for rollback, but are not offered in **Launch Profiles**. The experimental launcher is not evidence that a stock launch uses Control Center's per-chat routing.
 
 ---
 

@@ -24,6 +24,38 @@ namespace CodexSwitcher.Core.Tests;
 public sealed class LaunchProfilesViewModelTests
 {
     [Fact]
+    public async Task LegacyPrimaryProfileStaysStoredButCannotBeLaunchedFromAdditionalProfiles()
+    {
+        using var temp = new TempDir();
+        var legacy = new CodexLaunchProfile { Name = "Legacy primary", UseMainDesktop = true };
+        var additional = new CodexLaunchProfile { Name = "Additional" };
+        var settings = new AppSettings { CodexLaunchProfiles = [legacy, additional] };
+        var launchService = new StubCodexLaunchService();
+        using var viewModel = new LaunchProfilesViewModel(
+            settings,
+            new NoOpSettingsStore(),
+            new AccountRegistry(new EmptyProfileStore(), new FakeClock(), new FakeAudit()),
+            new EmptyAccountReadSnapshotProvider(),
+            new ApiProviderStore(new PhysicalFileSystem(), Path.Combine(temp.Root, "api-providers.json")),
+            launchService,
+            new RecordingNotificationService(),
+            ImmediateUiDispatcher.Instance,
+            new StubCommonDialogService());
+
+        viewModel.Load();
+        Assert.Same(additional, Assert.Single(viewModel.Profiles).Profile);
+        var oldCard = new CodexLaunchProfileItemViewModel(legacy, "Legacy", null);
+        viewModel.EditCommand.Execute(oldCard);
+        await viewModel.ToggleProfileCommand.ExecuteAsync(oldCard);
+        viewModel.DeleteCommand.Execute(oldCard);
+
+        Assert.False(viewModel.IsEditorOpen);
+        Assert.Equal(0, launchService.LaunchAttempts);
+        Assert.Same(legacy, settings.CodexLaunchProfiles[0]);
+        Assert.True(legacy.UseMainDesktop);
+    }
+
+    [Fact]
     public void ConstructionAndLoad_WithCorruptProviderIndexKeepLaunchProfilesAvailableAndPreserveFile()
     {
         using var temp = new TempDir();
@@ -178,12 +210,16 @@ public sealed class LaunchProfilesViewModelTests
 
         public IReadOnlyList<CodexLaunchSession> Sessions { get; set; } = [];
         public Guid? StoppedSessionId { get; private set; }
+        public int LaunchAttempts { get; private set; }
 
         public IReadOnlyList<CodexLaunchSession> GetRunningSessions() => Sessions;
         public bool IsChatGptProfileInUse(Guid profileId) => false;
 
-        public Task<CodexLaunchSession> LaunchAsync(CodexLaunchProfile profile, CancellationToken cancellationToken = default) =>
+        public Task<CodexLaunchSession> LaunchAsync(CodexLaunchProfile profile, CancellationToken cancellationToken = default)
+        {
+            LaunchAttempts++;
             throw new NotSupportedException();
+        }
 
         public Task<CodexLaunchSession> OpenMainDesktopAsync(CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();

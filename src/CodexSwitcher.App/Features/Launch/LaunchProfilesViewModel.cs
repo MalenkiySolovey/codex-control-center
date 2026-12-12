@@ -72,9 +72,6 @@ public sealed partial class LaunchProfilesViewModel : ObservableObject, IDisposa
     public partial bool UseMultipleProviders { get; set; }
 
     [ObservableProperty]
-    public partial bool UseMainDesktop { get; set; }
-
-    [ObservableProperty]
     public partial string WorkingDirectory { get; set; } = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
     [ObservableProperty]
@@ -82,8 +79,7 @@ public sealed partial class LaunchProfilesViewModel : ObservableObject, IDisposa
 
     public bool ShowApiModel => SelectedTargetKindIndex == 1;
     public bool ShowDesktopRuntimeWarning => SelectedRuntimeKindIndex == 1;
-    public bool ShowManagedWorkspace => SelectedRuntimeKindIndex == 1 && !UseMainDesktop && !ShareChatsWithMainCodex;
-    public bool ShowSeparateStorageOptions => !UseMainDesktop;
+    public bool ShowManagedWorkspace => SelectedRuntimeKindIndex == 1 && !ShareChatsWithMainCodex;
     public bool HasProfiles => Profiles.Count > 0;
     public bool ShowNoSearchResults => HasProfiles && FilteredProfiles.Count == 0;
     public bool HasRunningSessions => RunningSessions.Count > 0;
@@ -136,13 +132,6 @@ public sealed partial class LaunchProfilesViewModel : ObservableObject, IDisposa
 
     partial void OnShareChatsWithMainCodexChanged(bool value) => OnPropertyChanged(nameof(ShowManagedWorkspace));
 
-    partial void OnUseMainDesktopChanged(bool value)
-    {
-        if (value) ShareChatsWithMainCodex = false;
-        OnPropertyChanged(nameof(ShowManagedWorkspace));
-        OnPropertyChanged(nameof(ShowSeparateStorageOptions));
-    }
-
     partial void OnSelectedCredentialProfileIdChanged(Guid? value)
     {
         if (SelectedTargetKindIndex == 1 && !_editingId.HasValue)
@@ -194,7 +183,9 @@ public sealed partial class LaunchProfilesViewModel : ObservableObject, IDisposa
 
         var providerNames = providerProfiles.ToDictionary(profile => profile.Id, profile => profile.DisplayName);
         Profiles.Clear();
-        foreach (var profile in _settings.CodexLaunchProfiles.OrderBy(profile => profile.Name, StringComparer.CurrentCultureIgnoreCase))
+        // Preserve legacy primary entries for rollback, but never offer them as additional profiles.
+        foreach (var profile in _settings.CodexLaunchProfiles.Where(profile => !profile.UseMainDesktop)
+                     .OrderBy(profile => profile.Name, StringComparer.CurrentCultureIgnoreCase))
         {
             var targetLabel = profile.TargetKind switch
             {
@@ -279,7 +270,6 @@ public sealed partial class LaunchProfilesViewModel : ObservableObject, IDisposa
         ShareChatsWithMainCodex = false;
         UseManagedWorkspace = false;
         UseMultipleProviders = false;
-        UseMainDesktop = false;
         WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         Arguments = string.Empty;
         OnPropertyChanged(nameof(EditorTitle));
@@ -293,7 +283,7 @@ public sealed partial class LaunchProfilesViewModel : ObservableObject, IDisposa
     [RelayCommand]
     private void Edit(CodexLaunchProfileItemViewModel? item)
     {
-        if (item is null)
+        if (item is null || item.Profile.UseMainDesktop)
         {
             return;
         }
@@ -314,7 +304,6 @@ public sealed partial class LaunchProfilesViewModel : ObservableObject, IDisposa
         ShareChatsWithMainCodex = profile.ShareChatsWithMainCodex;
         UseManagedWorkspace = profile.UseManagedWorkspace;
         UseMultipleProviders = profile.UseMultipleProviders;
-        UseMainDesktop = profile.UseMainDesktop;
         WorkingDirectory = profile.WorkingDirectory;
         Arguments = profile.Arguments;
         OnPropertyChanged(nameof(EditorTitle));
@@ -365,6 +354,8 @@ public sealed partial class LaunchProfilesViewModel : ObservableObject, IDisposa
         var existing = _editingId.HasValue
             ? _settings.CodexLaunchProfiles.FirstOrDefault(profile => profile.Id == _editingId.Value)
             : null;
+        if (existing?.UseMainDesktop == true) return;
+
         var existingIndex = existing is null
             ? -1
             : _settings.CodexLaunchProfiles.FindIndex(profile => profile.Id == existing.Id);
@@ -378,12 +369,11 @@ public sealed partial class LaunchProfilesViewModel : ObservableObject, IDisposa
             : CodexLaunchRuntimeKind.Cli;
         saved.CredentialProfileId = selectedCredentialProfileId;
         saved.Model = exactModel;
-        saved.UseMainDesktop = saved.RuntimeKind == CodexLaunchRuntimeKind.Desktop && UseMainDesktop;
-        saved.ShareChatsWithMainCodex = !saved.UseMainDesktop && ShareChatsWithMainCodex;
-        saved.UseManagedWorkspace = saved.UseMainDesktop || ShowManagedWorkspace && UseManagedWorkspace;
-        saved.UseMultipleProviders = saved.UseMainDesktop || saved.UseManagedWorkspace && UseMultipleProviders;
+        saved.ShareChatsWithMainCodex = ShareChatsWithMainCodex;
+        saved.UseManagedWorkspace = ShowManagedWorkspace && UseManagedWorkspace;
+        saved.UseMultipleProviders = saved.UseManagedWorkspace && UseMultipleProviders;
         saved.WorkingDirectory = WorkingDirectory?.Trim() ?? string.Empty;
-        saved.Arguments = saved.UseMainDesktop ? string.Empty : Arguments ?? string.Empty;
+        saved.Arguments = Arguments ?? string.Empty;
         if (existingIndex >= 0)
         {
             _settings.CodexLaunchProfiles[existingIndex] = saved;
@@ -420,7 +410,7 @@ public sealed partial class LaunchProfilesViewModel : ObservableObject, IDisposa
     [RelayCommand]
     private async Task ToggleProfileAsync(CodexLaunchProfileItemViewModel? item)
     {
-        if (item is null)
+        if (item is null || item.Profile.UseMainDesktop)
         {
             return;
         }
@@ -434,9 +424,7 @@ public sealed partial class LaunchProfilesViewModel : ObservableObject, IDisposa
         try
         {
             await _launchService.LaunchAsync(item.Profile);
-            _notifications.ShowSuccess("Codex launched", item.Profile.UseMainDesktop
-                ? Loc.LaunchProfileMainDesktopStarted
-                : $"Started '{item.Name}' ({item.RuntimeLabel}) in its isolated profile.");
+            _notifications.ShowSuccess("Codex launched", $"Started '{item.Name}' ({item.RuntimeLabel}) in its isolated profile.");
         }
         catch (CodexLaunchProfileSharingException ex)
         {
@@ -517,7 +505,7 @@ public sealed partial class LaunchProfilesViewModel : ObservableObject, IDisposa
     [RelayCommand]
     private void Delete(CodexLaunchProfileItemViewModel? item)
     {
-        if (item is null)
+        if (item is null || item.Profile.UseMainDesktop)
         {
             return;
         }

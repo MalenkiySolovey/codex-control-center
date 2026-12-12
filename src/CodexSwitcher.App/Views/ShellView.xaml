@@ -1289,11 +1289,7 @@
                             <ComboBoxItem Content="Codex CLI" />
                             <ComboBoxItem Content="Codex Desktop (experimental)" />
                         </ComboBox>
-                        <CheckBox Content="{x:Bind Loc.LaunchProfileMainDesktopLabel}"
-                                  IsChecked="{x:Bind ViewModel.LaunchProfiles.UseMainDesktop, Mode=TwoWay}"
-                                  Visibility="{x:Bind ViewModel.LaunchProfiles.ShowDesktopRuntimeWarning, Mode=OneWay, Converter={StaticResource BoolToVis}}"
-                                  ToolTipService.ToolTip="{x:Bind Loc.LaunchProfileMainDesktopDescription}" />
-                        <StackPanel Spacing="8" Visibility="{x:Bind ViewModel.LaunchProfiles.ShowSeparateStorageOptions, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                        <StackPanel Spacing="8">
                             <CheckBox Content="{x:Bind Loc.LaunchProfileShareChatsLabel}"
                                       IsChecked="{x:Bind ViewModel.LaunchProfiles.ShareChatsWithMainCodex, Mode=TwoWay}"
                                       ToolTipService.ToolTip="{x:Bind Loc.LaunchProfileShareChatsDescription}" />
