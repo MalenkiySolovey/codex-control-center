@@ -24,6 +24,7 @@ public sealed record EffectiveModelDescriptor(
     bool SupportsStreaming,
     int Priority = 1)
 {
+    public string ReasoningMetadataSource { get; init; } = "unknown";
     public IReadOnlyList<string>? SupportedReasoningEfforts { get; init; }
     public string? DefaultReasoningEffort { get; init; }
     public CodexUltraReasoning? NativeUltraReasoning { get; init; }

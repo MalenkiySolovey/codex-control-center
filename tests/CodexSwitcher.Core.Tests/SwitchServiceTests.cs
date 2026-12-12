@@ -55,7 +55,7 @@ public sealed class SwitchServiceTests
     }
 
     private static SwitchExecutionOptions AutoOpts =>
-        new(CloseReopenMode.Automatic, TimeSpan.FromSeconds(1), BackupsToKeep: 10);
+        new(CloseReopenMode.Automatic, TimeSpan.FromSeconds(1), BackupsToKeep: 10) { PrimaryRestartConfirmed = true };
 
     private static CodexProcessInfo DesktopApp(int pid = 100) =>
         new(pid, "Codex", @"C:\Apps\Codex\Codex.exe", null, CodexProcessKind.DesktopApp);
@@ -157,6 +157,29 @@ public sealed class SwitchServiceTests
 
         Assert.Equal(SwitchOutcome.AbortedProcessRemnant, result.Outcome);
         Assert.Equal(aBytes, env.ReadActiveSlot()); // nada tocado
+        Assert.True(env.Registry.Find(a.Id)!.IsActive);
+        Assert.False(env.Registry.Find(b.Id)!.IsActive);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SwitchWithoutConfirmedGracefulExit_DoesNotWriteAuthOrRelaunch(bool restartConfirmed)
+    {
+        using var env = new Env();
+        var original = Sample.AuthJson(accountId: "acct_A");
+        var a = env.AddProfile("A", original, active: true);
+        var b = env.AddProfile("B", Sample.AuthJson(accountId: "acct_B"), active: false);
+        env.SetActiveSlot(original);
+        env.Proc.Running = [DesktopApp()];
+        env.Proc.PrimaryGracefulCloseSucceeds = false;
+
+        var result = await env.Service.SwitchAsync(b.Id, AutoOpts with { PrimaryRestartConfirmed = restartConfirmed });
+
+        Assert.Equal(SwitchOutcome.AbortedProcessRemnant, result.Outcome);
+        Assert.Equal(restartConfirmed, env.Proc.CloseCalled);
+        Assert.Empty(env.Proc.Relaunched);
+        Assert.Equal(original, env.ReadActiveSlot());
         Assert.True(env.Registry.Find(a.Id)!.IsActive);
         Assert.False(env.Registry.Find(b.Id)!.IsActive);
     }

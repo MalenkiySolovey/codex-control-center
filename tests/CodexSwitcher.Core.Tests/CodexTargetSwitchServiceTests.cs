@@ -378,7 +378,7 @@ public sealed class CodexTargetSwitchServiceTests
     }
 
     private static SwitchExecutionOptions AutoOpts =>
-        new(CloseReopenMode.Automatic, TimeSpan.FromSeconds(1), BackupsToKeep: 10);
+        new(CloseReopenMode.Automatic, TimeSpan.FromSeconds(1), BackupsToKeep: 10) { PrimaryRestartConfirmed = true };
 
     private static CodexProcessInfo DesktopApp(int pid = 100) =>
         new(pid, "Codex", @"C:\Apps\Codex\Codex.exe", null, CodexProcessKind.DesktopApp);
@@ -521,6 +521,29 @@ public sealed class CodexTargetSwitchServiceTests
 
         Assert.True(env.Proc.CloseCalled);
         Assert.Contains(env.Proc.Relaunched, p => p.Pid == 301);
+    }
+
+    [Fact]
+    public async Task ApiProvider_To_ChatGptB_AbortedCloseDoesNotWriteRoutingOrAuth()
+    {
+        using var env = new TargetSwitchTestEnv();
+        var original = Sample.AuthJson(accountId: "acct_A");
+        var a = env.AddChatGptProfile("A", original, active: true);
+        var b = env.AddChatGptProfile("B", Sample.AuthJson(accountId: "acct_B"), active: false);
+        env.SetActiveSlot(original);
+        env.Proc.Running = [DesktopApp()];
+        env.Proc.PrimaryGracefulCloseSucceeds = false;
+        var config = "model_provider = \"switchboard_1234\"\nmodel_catalog_json = \"fixture.json\"\n";
+        File.WriteAllText(env.Paths.Codex.ConfigTomlPath, config);
+
+        var result = await env.TargetSwitch.SwitchToChatGptAsync(b.Id, env.ChatGptProfiles, AutoOpts);
+
+        Assert.Equal(TargetSwitchOutcome.AbortedProcessRemnant, result.Outcome);
+        Assert.True(env.Proc.CloseCalled);
+        Assert.Empty(env.Proc.Relaunched);
+        Assert.Equal(original, env.ReadActiveSlot());
+        Assert.Equal(config, File.ReadAllText(env.Paths.Codex.ConfigTomlPath));
+        Assert.True(env.Registry.Find(a.Id)!.IsActive);
     }
 
     [Fact]

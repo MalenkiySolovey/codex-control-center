@@ -40,6 +40,9 @@ public interface ISwitchboardCodexProcessRegistry
     /// </summary>
     IReadOnlyCollection<int> GetOwnedProcessTreeIds() => GetOwnedProcessIds();
 
+    /// <summary>Returns only the verified process tree rooted at this owned Desktop.</summary>
+    IReadOnlyCollection<int> GetOwnedDesktopProcessTreeIds(int processId) => Array.Empty<int>();
+
     /// <summary>
     /// Terminates registered children eligible for forced shutdown within the specified bounded timeout.
     /// The PID and captured creation time must match. Unverified processes are left running.

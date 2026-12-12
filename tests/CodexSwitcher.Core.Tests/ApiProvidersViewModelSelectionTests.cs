@@ -86,7 +86,38 @@ public sealed class ApiProvidersViewModelSelectionTests
         Assert.Equal(1, switchService.CallCount);
         Assert.Equal(profile.Id, switchService.LastProfileId);
         Assert.Equal("gpt-6-luna", switchService.ModelAtSwitch);
+        Assert.False(switchService.LastSwitchOptions?.ManagedRestartConfirmed);
         Assert.Equal("gpt-6-luna", card.SelectedModel);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ApiCardRestartConsentAndReopenWarningFollowConfirmation(bool confirmed)
+    {
+        using var temp = new TempDir();
+        var fs = new PhysicalFileSystem();
+        var paths = new AppPaths(temp.Root, Path.Combine(temp.Root, ".codex"));
+        paths.EnsureDirectories();
+        var providerStore = new ApiProviderStore(fs, paths.ApiProvidersPath);
+        var profile = CreateProfile();
+        providerStore.Save(profile);
+        var dialog = new FakeProviderDialogService { ConfirmSwitch = confirmed };
+        var switchService = new RecordingTargetSwitchService(providerStore) { Outcome = TargetSwitchOutcome.SuccessWithReopenWarning };
+        using var notifications = new AppNotificationService();
+        using var viewModel = CreateViewModel(temp.Root, fs, paths, providerStore, dialog, switchService, notifications: notifications);
+        var card = new ApiProviderItemViewModel(profile, descriptor: null, hasSecret: true, isTargetActive: false);
+
+        await viewModel.SwitchToApiProviderAsync(card);
+
+        Assert.Equal(1, dialog.ConfirmSwitchCalls);
+        Assert.Equal(confirmed ? 1 : 0, switchService.CallCount);
+        if (confirmed)
+        {
+            Assert.True(switchService.LastSwitchOptions?.ManagedRestartConfirmed);
+            Assert.Equal(InfoBarSeverity.Warning, notifications.Severity);
+            Assert.Equal("switch result", notifications.Message);
+        }
     }
 
     [Fact]
@@ -396,7 +427,8 @@ public sealed class ApiProvidersViewModelSelectionTests
         ICodexTargetSwitchService switchService,
         IApiModelInventoryRefreshService? modelRefreshService = null,
         IApiKeySecretStore? apiKeyStore = null,
-        IProviderInspectionService? inspection = null)
+        IProviderInspectionService? inspection = null,
+        AppNotificationService? notifications = null)
     {
         var clock = new FakeClock();
         var profileStore = new ProfileStore(fs, paths.ProfilesPath);
@@ -413,7 +445,7 @@ public sealed class ApiProvidersViewModelSelectionTests
             dialog,
             clock,
             new AppSettings { AlwaysConfirmSwitch = false },
-            new AppNotificationService(),
+            notifications ?? new AppNotificationService(),
             new AppBusyService(),
             dispatcher: ImmediateUiDispatcher.Instance, providerInspectionService: inspection);
     }
@@ -579,12 +611,14 @@ public sealed class ApiProvidersViewModelSelectionTests
         public int CallCount { get; private set; }
         public Guid? LastProfileId { get; private set; }
         public string? ModelAtSwitch { get; private set; }
+        public SwitchExecutionOptions? LastSwitchOptions { get; private set; }
         public TargetSwitchOutcome Outcome { get; init; } = TargetSwitchOutcome.Success;
 
         public Task<TargetSwitchResult> SwitchToApiProviderAsync(Guid apiProfileId, SwitchExecutionOptions options, CancellationToken cancellationToken = default)
         {
             CallCount++;
             LastProfileId = apiProfileId;
+            LastSwitchOptions = options;
             ModelAtSwitch = profiles.GetById(apiProfileId)?.GetEffectiveSelectedModel();
             var profile = profiles.GetById(apiProfileId)!;
             return Task.FromResult(new TargetSwitchResult(Outcome, "switch result", new ActiveTarget.Api(profile)));
@@ -634,6 +668,12 @@ public sealed class ApiProvidersViewModelSelectionTests
         public Task<string?> PromptRotateApiKeyAsync(string providerDisplayName) => Task.FromResult<string?>(null);
         public Task<CodexThreadSummary?> PromptContinueOnThreadAsync(IReadOnlyList<CodexThreadSummary> threads, string targetProviderName, string targetModel) => Task.FromResult<CodexThreadSummary?>(null);
         public Task<bool> PromptFreshThreadChoiceAsync(string threadTitle, IReadOnlyList<string> incompatibleFeatures, string targetProviderName, string targetModel) => Task.FromResult(false);
-        public Task<bool> ConfirmSwitchToApiAsync(string providerName, string model, string route) => Task.FromResult(true);
+        public bool ConfirmSwitch { get; init; } = true;
+        public int ConfirmSwitchCalls { get; private set; }
+        public Task<bool> ConfirmSwitchToApiAsync(string providerName, string model, string route)
+        {
+            ConfirmSwitchCalls++;
+            return Task.FromResult(ConfirmSwitch);
+        }
     }
 }

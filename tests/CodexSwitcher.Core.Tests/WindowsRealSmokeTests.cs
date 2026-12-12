@@ -94,7 +94,7 @@ public sealed class WindowsRealSmokeTests
 
         fakeProcesses.Running = [new CodexProcessInfo(5555, "ChatGPT", @"C:\Apps\ChatGPT.exe", null, CodexProcessKind.DesktopApp)];
 
-        var options = new SwitchExecutionOptions(CloseReopenMode.Automatic, TimeSpan.FromSeconds(1), 5);
+        var options = new SwitchExecutionOptions(CloseReopenMode.Automatic, TimeSpan.FromSeconds(1), 5) { PrimaryRestartConfirmed = true };
 
         // 1. Switch A -> B
         var result1 = await targetSwitch.SwitchToChatGptAsync(profB.Id, registry.Profiles.ToList(), options);
@@ -105,8 +105,8 @@ public sealed class WindowsRealSmokeTests
         Assert.Equal(bBytes, liveSlotB);
         Assert.True(registry.Find(profB.Id)!.IsActive);
         Assert.False(registry.Find(profA.Id)!.IsActive);
-        Assert.True(fakeProcesses.CloseCalled);
-        Assert.Contains(fakeProcesses.Relaunched, p => p.Pid == 5555);
+        Assert.False(fakeProcesses.CloseCalled);
+        Assert.Empty(fakeProcesses.Relaunched);
 
         // 2. Switch B -> A (reverse transition)
         var result2 = await targetSwitch.SwitchToChatGptAsync(profA.Id, registry.Profiles.ToList(), options);

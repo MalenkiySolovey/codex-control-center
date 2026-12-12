@@ -99,7 +99,19 @@ public sealed class CodexProcessManager : IProcessManager
                     if (kind == CodexProcessKind.Unknown)
                         continue;
 
-                    found.Add(new CodexProcessInfo(proc.Id, proc.ProcessName, path, null, kind));
+                    DateTimeOffset? startTime = null;
+                    try { startTime = proc.StartTime.ToUniversalTime(); }
+                    catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+                    var hasMainWindow = proc.MainWindowHandle != IntPtr.Zero;
+                    var responding = false;
+                    try { responding = proc.Responding; }
+                    catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+                    found.Add(new CodexProcessInfo(proc.Id, proc.ProcessName, path, null, kind)
+                    {
+                        StartTimeUtc = startTime,
+                        HasMainWindow = hasMainWindow,
+                        IsResponding = responding,
+                    });
                 }
                 catch (InvalidOperationException) { /* processo terminou */ }
                 finally { proc.Dispose(); }
@@ -120,57 +132,30 @@ public sealed class CodexProcessManager : IProcessManager
             ? null
             : await _registry.AcquireProcessLifecycleLeaseAsync(cancellationToken).ConfigureAwait(false);
         var ownedProcessIds = new HashSet<int>(_registry?.GetOwnedProcessTreeIds() ?? Array.Empty<int>());
-        var closable = targets
-            .Where(target => target.IsClosable && !ownedProcessIds.Contains(target.Pid))
-            .ToList();
-        var live = new List<(CodexProcessInfo Info, SysProcess Proc)>();
+        if (targets.Count != 1) return [];
+        var target = targets[0];
+        if (target.Kind != CodexProcessKind.DesktopApp || target.StartTimeUtc is null ||
+            ownedProcessIds.Contains(target.Pid) || !((IProcessManager)this).CanRestartPrimary(target)) return [];
 
-        // (1) Fechamento gracioso: pedir para a janela fechar (dá chance de salvar).
-        foreach (var t in closable)
+        using var proc = TryGetProcess(target.Pid);
+        if (proc is null) return [];
+        try
         {
-            var proc = TryGetProcess(t.Pid);
-            if (proc is null) continue;
-            try
-            {
-                if (proc.MainWindowHandle != IntPtr.Zero)
-                    proc.CloseMainWindow();
-                live.Add((t, proc));
-            }
-            catch (InvalidOperationException) { proc.Dispose(); }
-        }
+            // Pin the process handle and recheck the captured identity before addressing its window.
+            _ = proc.Handle;
+            if (proc.HasExited || proc.StartTime.ToUniversalTime() != target.StartTimeUtc ||
+                !string.Equals(SafeExecutablePath(proc), target.ExecutablePath, StringComparison.OrdinalIgnoreCase) ||
+                proc.MainWindowHandle == IntPtr.Zero || !proc.Responding) return [];
 
-        // (2) Aguardar saída até o timeout.
-        var deadline = DateTimeOffset.UtcNow + gracefulTimeout;
-        var closed = new List<CodexProcessInfo>();
-        while (live.Count > 0 && DateTimeOffset.UtcNow < deadline && !cancellationToken.IsCancellationRequested)
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!proc.CloseMainWindow()) return [];
+            await proc.WaitForExitAsync(CancellationToken.None).WaitAsync(gracefulTimeout, cancellationToken).ConfigureAwait(false);
+            return [target];
+        }
+        catch (Exception ex) when (ex is TimeoutException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
-            for (var i = live.Count - 1; i >= 0; i--)
-            {
-                if (live[i].Proc.HasExited)
-                {
-                    closed.Add(live[i].Info);
-                    live[i].Proc.Dispose();
-                    live.RemoveAt(i);
-                }
-            }
-            if (live.Count > 0)
-                await Task.Delay(100, cancellationToken).ConfigureAwait(false);
+            return [];
         }
-
-        // (3) Forçar (Kill) o que sobrou.
-        foreach (var (info, proc) in live)
-        {
-            try
-            {
-                if (!proc.HasExited)
-                    proc.Kill(entireProcessTree: true);
-                closed.Add(info);
-            }
-            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
-            finally { proc.Dispose(); }
-        }
-
-        return closed;
     }
 
     public async Task<bool> CloseDesktopGracefullyAsync(
@@ -248,13 +233,18 @@ public sealed class CodexProcessManager : IProcessManager
 
         // shell:AppsFolder ativa o app MSIX registrado. Não executa o binário protegido de
         // WindowsApps diretamente e não chama `codex app`, portanto não dispara instalador.
+        LaunchRegisteredDesktop(appUserModelId);
+    }
+
+    internal static void LaunchRegisteredDesktop(string appUserModelId)
+    {
         var psi = new ProcessStartInfo
         {
             FileName = "explorer.exe",
             UseShellExecute = true,
         };
         psi.ArgumentList.Add($"shell:AppsFolder\\{appUserModelId}");
-        Process.Start(psi);
+        using var launched = Process.Start(psi);
     }
 
     public bool TryLaunchDesktop()

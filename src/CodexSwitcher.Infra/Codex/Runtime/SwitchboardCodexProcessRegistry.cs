@@ -58,9 +58,14 @@ public sealed class SwitchboardCodexProcessRegistry : ISwitchboardCodexProcessRe
     public IReadOnlyCollection<int> GetOwnedProcessIds() =>
         _ownedPids.Keys.ToArray();
 
-    public IReadOnlyCollection<int> GetOwnedProcessTreeIds()
+    public IReadOnlyCollection<int> GetOwnedProcessTreeIds() => ExpandProcessTrees(GetVerifiedOwnedRoots());
+
+    public IReadOnlyCollection<int> GetOwnedDesktopProcessTreeIds(int processId) =>
+        _ownedPids.TryGetValue(processId, out var entry) && !entry.AllowForceTerminationOnShutdown &&
+        GetVerifiedOwnedRoots().Contains(processId) ? ExpandProcessTrees([processId]) : [];
+
+    private static HashSet<int> ExpandProcessTrees(HashSet<int> processIds)
     {
-        var processIds = GetVerifiedOwnedRoots();
         if (processIds.Count == 0 || !OperatingSystem.IsWindows())
         {
             return processIds;

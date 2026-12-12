@@ -16,10 +16,12 @@ using CodexSwitcher.Core.Accounts.Contracts;
 using CodexSwitcher.Core.Accounts.Formatting;
 using CodexSwitcher.Core.Accounts.Models;
 using CodexSwitcher.Core.Accounts.Services;
+using CodexSwitcher.Core.Common.Enums;
 using CodexSwitcher.Core.Common.Storage;
 using CodexSwitcher.Core.Providers.Contracts;
 using CodexSwitcher.Core.Providers.Models;
 using CodexSwitcher.Core.Routing.Contracts;
+using CodexSwitcher.Core.Routing.Models;
 using CodexSwitcher.Core.Security.Secrets;
 using CodexSwitcher.Core.Settings.Models;
 using CodexSwitcher.Infra.Codex.Threads;
@@ -57,12 +59,15 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
     private readonly CodexSharedConversationStorage _sharedStorage;
     private readonly ISwitchboardCodexProcessRegistry _processRegistry;
     private readonly ApiUsageObservationCollector? _usageCollector;
+    private readonly ICodexActiveTargetResolver? _activeTargetResolver;
     private readonly object _sync = new();
     private readonly SemaphoreSlim _mainDesktopActivation = new(1, 1);
+    private bool _mainDesktopShutdownRequested;
     private readonly object _warningSync = new();
     private readonly Dictionary<Guid, SessionState> _sessions = [];
     private readonly HashSet<Guid> _launchingProfileIds = [];
     private readonly HashSet<Guid> _launchingChatGptProfileIds = [];
+    private readonly HashSet<Guid> _mainDesktopSwitchAccounts = [];
     private readonly List<string> _pendingWarnings = [];
     private Action<string>? _warningRaised;
 
@@ -119,7 +124,8 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         AccountCredentialService accountCredentials,
         IFileSystem fileSystem,
         ISwitchboardCodexProcessRegistry processRegistry,
-        ApiUsageObservationCollector? usageCollector = null)
+        ApiUsageObservationCollector? usageCollector = null,
+        ICodexActiveTargetResolver? activeTargetResolver = null)
     {
         _paths = paths ?? throw new ArgumentNullException(nameof(paths));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
@@ -137,6 +143,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         _sharedStorage = new(_fs, SharedChatsManifestFileName);
         _processRegistry = processRegistry ?? throw new ArgumentNullException(nameof(processRegistry));
         _usageCollector = usageCollector;
+        _activeTargetResolver = activeTargetResolver;
 
         RecoverPreviousSessions();
         _accountRegistry.SnapshotChanged += OnMultiplexerProfilesChanged;
@@ -168,22 +175,61 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         }
     }
 
-    public bool IsChatGptProfileInUse(Guid profileId)
+    public bool IsChatGptProfileInUse(Guid profileId) => IsChatGptProfileInUse(profileId, excludeMainDesktop: false);
+
+    public bool IsChatGptProfileInUseOutsideMainDesktop(Guid profileId) =>
+        IsChatGptProfileInUse(profileId, excludeMainDesktop: true);
+
+    private bool IsChatGptProfileInUse(Guid profileId, bool excludeMainDesktop)
     {
         lock (_sync)
         {
-            return _launchingChatGptProfileIds.Contains(profileId) ||
-                _sessions.Values.Any(session =>
-                    (!session.Manifest.UseMultipleProviders && session.Manifest.TargetKind == CodexLaunchTargetKind.ChatGptAccount &&
-                    session.Manifest.CredentialProfileId == profileId) ||
-                    session.Backend?.Multiplexer?.ReadAdmission().Profiles.GetValueOrDefault(profileId,
-                        CodexMultiplexerAvailability.Disabled) is CodexMultiplexerAvailability.Enabled or CodexMultiplexerAvailability.Draining);
+            return _launchingChatGptProfileIds.Contains(profileId) || _sessions.Values.Any(session =>
+                (!excludeMainDesktop || session.Manifest.DesktopUserDataDirectory is null) &&
+                ((!session.Manifest.UseMultipleProviders && session.Manifest.TargetKind == CodexLaunchTargetKind.ChatGptAccount &&
+                  session.Manifest.CredentialProfileId == profileId) ||
+                 session.Backend?.Multiplexer?.ReadAdmission().Profiles.GetValueOrDefault(profileId,
+                      CodexMultiplexerAvailability.Disabled) is CodexMultiplexerAvailability.Enabled or CodexMultiplexerAvailability.Draining));
         }
     }
 
-    public async Task<CodexLaunchSession> LaunchAsync(
+    public IReadOnlyList<CodexConnectionRevision> ReadConnectionRevisions(Guid profileId)
+    {
+        SessionState[] sessions;
+        lock (_sync) sessions = _sessions.Values.OrderBy(session => session.Presentation.StartedAt).ToArray();
+        var result = new List<CodexConnectionRevision>();
+        foreach (var session in sessions)
+        {
+            var presentation = session.Presentation;
+            var backend = session.Backend;
+            var multiplexer = backend?.Multiplexer;
+            if (multiplexer is null && (presentation.UseMultipleProviders || presentation.CredentialProfileId != profileId))
+                continue;
+
+            var status = multiplexer is null ? session.Revisions?.Status : multiplexer.ReadRevisionStatus(profileId);
+            if (status is null) continue;
+            var running = backend?.ReadRunningRevisionId(profileId);
+            // The worker can be between generations. Do not report a mismatched snapshot as applied.
+            var confirmed = running == status.Applied.RevisionId ? running : null;
+            result.Add(new(presentation.ProfileName, status.Desired?.RevisionId, confirmed, status.State,
+                backend is null && status.State == CodexProfileRevisionState.Pending));
+        }
+        return result;
+    }
+
+    public Task<CodexLaunchSession> LaunchAsync(CodexLaunchProfile profile, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        if (profile.UseMainDesktop)
+            throw new InvalidOperationException("Open the main Codex from its own mode controls, not from Launch Profiles.");
+        return LaunchProfileAsync(profile, mainDesktopLease: null, expectedInstallation: null, cancellationToken);
+    }
+
+    private async Task<CodexLaunchSession> LaunchProfileAsync(
         CodexLaunchProfile profile,
-        CancellationToken cancellationToken = default)
+        MainCodexDesktopLease? mainDesktopLease,
+        CodexDesktopInstallation? expectedInstallation,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(profile);
         ValidateProfile(profile);
@@ -202,6 +248,11 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                 throw new InvalidOperationException("This ChatGPT account already has a managed Codex session running or launching.");
             }
 
+            if (!profile.UseMainDesktop && _mainDesktopSwitchAccounts.Count != 0 &&
+                (profile.UseMultipleProviders || (profile.TargetKind == CodexLaunchTargetKind.ChatGptAccount &&
+                    _mainDesktopSwitchAccounts.Contains(profile.CredentialProfileId))))
+                throw new InvalidOperationException("A global account switch is in progress. Try launching this profile again afterwards.");
+
             _launchingProfileIds.Add(profile.Id);
             if (!profile.UseMultipleProviders && profile.TargetKind == CodexLaunchTargetKind.ChatGptAccount)
             {
@@ -212,8 +263,8 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         try
         {
             var launch = profile.RuntimeKind == CodexLaunchRuntimeKind.Desktop
-                ? Task.Run(() => LaunchCoreAsync(profile, cancellationToken), cancellationToken)
-                : LaunchCoreAsync(profile, cancellationToken);
+                ? Task.Run(() => LaunchCoreAsync(profile, mainDesktopLease, expectedInstallation, cancellationToken), cancellationToken)
+                : LaunchCoreAsync(profile, mainDesktopLease, expectedInstallation, cancellationToken);
             return await launch.ConfigureAwait(false);
         }
         finally
@@ -234,16 +285,12 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         await _mainDesktopActivation.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            SessionState? existing;
-            lock (_sync)
-            {
-                existing = _sessions.Values.FirstOrDefault(session =>
-                    session.Manifest.UseMultipleProviders && session.Manifest.DesktopUserDataDirectory is not null);
-            }
+            ThrowIfMainDesktopShuttingDown();
+            var existing = FindMainDesktopSession();
 
             if (existing is not null)
             {
-                if (!existing.MainDesktopReady)
+                if (!IsCurrentManagedMain(existing))
                 {
                     throw new InvalidOperationException(
                         "A previous main Codex session is still recorded. Resolve it before opening the managed main window.");
@@ -252,38 +299,457 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                 return existing.Presentation;
             }
 
-            var profiles = (_settings.CodexLaunchProfiles ?? [])
-                .Where(profile => profile.UseMainDesktop)
-                .ToArray();
-            if (profiles.Length == 0)
-            {
-                throw new InvalidOperationException(
-                    "Configure one Desktop launch profile as the main Codex window before using the Codex shortcut.");
-            }
-
-            if (profiles.Length > 1)
-            {
-                throw new InvalidOperationException(
-                    "Only one Desktop launch profile may be configured as the main Codex window.");
-            }
-
-            var session = await LaunchAsync(profiles[0], cancellationToken).ConfigureAwait(false);
-            lock (_sync)
-            {
-                existing = _sessions.Values.FirstOrDefault(item => item.Manifest.SessionId == session.Id);
-            }
-
-            if (existing is not null)
-            {
-                ActivateDesktopWindow(existing.Process);
-            }
-
-            return session;
+            using var ownership = AcquireMainDesktopLease();
+            return await LaunchManagedMainUnderGateAsync(ownership, ResolveDesktopInstallation(), null, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
             _mainDesktopActivation.Release();
         }
+    }
+
+    private async Task<CodexLaunchSession> LaunchManagedMainUnderGateAsync(MainCodexDesktopLease ownership,
+        CodexDesktopInstallation installation, ActiveTarget? expectedTarget, CancellationToken cancellationToken)
+    {
+        ThrowIfMainDesktopShuttingDown();
+        if (FindMainDesktopSession() is not null || ResolveDesktopInstallation() != installation)
+            throw new InvalidOperationException("The main Codex session or installation changed during the transition.");
+        var (data, _) = ResolveMainDesktopData(installation);
+        EnsureNoUnknownMainDesktop(installation, data);
+        EnsureNoUnresolvedMainLaunch();
+        var profile = ResolveMainDesktopLaunch();
+        if (expectedTarget is not null && !MatchesSwitchTarget(profile, expectedTarget))
+            throw new InvalidOperationException("The active main connection is not the confirmed Switch target.");
+        var session = await LaunchProfileAsync(profile, ownership, installation, cancellationToken).ConfigureAwait(false);
+        SessionState? existing;
+        lock (_sync) existing = _sessions.Values.FirstOrDefault(item => item.Manifest.SessionId == session.Id);
+        if (existing is null || !IsCurrentManagedMain(existing))
+            throw new InvalidOperationException("The new Managed Codex session could not be verified.");
+        ActivateDesktopWindow(existing.Process);
+        return session;
+    }
+
+    internal static bool MatchesSwitchTarget(CodexLaunchProfile launch, ActiveTarget target) => target switch
+    {
+        ActiveTarget.Api api => launch.TargetKind == CodexLaunchTargetKind.ApiProvider && launch.CredentialProfileId == api.Profile.Id,
+        ActiveTarget.ChatGpt account => launch.TargetKind == CodexLaunchTargetKind.ChatGptAccount && launch.CredentialProfileId == account.ProfileId,
+        _ => false,
+    };
+
+    public async Task OpenNativeMainDesktopAsync(CancellationToken cancellationToken = default)
+    {
+        await _mainDesktopActivation.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ThrowIfMainDesktopShuttingDown();
+            var installation = ResolveDesktopInstallation();
+            var existing = FindMainDesktopSession();
+            using var ownership = existing is null ? AcquireMainDesktopLease() :
+                await StopManagedMainForTransitionAsync(existing, installation, cancellationToken).ConfigureAwait(false);
+            await Task.Run(() =>
+            {
+                if (ResolveDesktopInstallation() != installation)
+                    throw new InvalidOperationException("The registered Codex installation changed during the mode transition.");
+                var (data, _) = ResolveMainDesktopData(installation);
+                EnsureNoUnresolvedMainLaunch();
+                EnsureNoUnknownMainDesktop(installation, data);
+                cancellationToken.ThrowIfCancellationRequested();
+                // Keep both CCC gates until Windows returns a verifiable process. No
+                // automatic fallback after a failed or ambiguous external activation.
+                CodexNativeDesktopActivation.Activate(installation);
+            }, cancellationToken).ConfigureAwait(false);
+        }
+        finally { _mainDesktopActivation.Release(); }
+    }
+
+    private SessionState? FindMainDesktopSession()
+    {
+        lock (_sync)
+        {
+            var states = _sessions.Values.Where(state => state.Manifest.DesktopUserDataDirectory is not null).Take(2).ToArray();
+            if (states.Length > 1) throw new InvalidOperationException("More than one main Codex session is recorded.");
+            return states.SingleOrDefault();
+        }
+    }
+
+    private async Task<MainCodexDesktopLease> StopManagedMainForTransitionAsync(SessionState state,
+        CodexDesktopInstallation installation, CancellationToken cancellationToken)
+    {
+        MainCodexDesktopLease ownership;
+        await state.CompletionGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (!IsCurrentManagedMain(state) || state.Backend?.Multiplexer is not { } multiplexer ||
+                multiplexer.GetDesktopStatus() is not { Initialized: true, ConnectionId: { } connection } ||
+                state.MainDesktopLease is not { } handle || state.Manifest.DesktopExitSupervisor is not { } supervisor ||
+                !CodexDesktopParentLifetime.IsSupported(installation))
+                throw new InvalidOperationException("Only a verified managed main Codex window can be closed by Control Center.");
+
+            if (state.Manifest.MainDesktopQuitMayHaveBeenIssued)
+                throw new InvalidOperationException("A previous managed main Codex Quit is still unresolved.");
+            try
+            {
+                await state.MainDesktopQuit.ConfirmAsync(token => multiplexer.ReserveDesktopShutdownAsync(connection, token),
+                    HoldVerifiedInventoryAsync, () => DesktopExitSupervisor.TryRequestStop(state.Manifest.SessionId, supervisor),
+                    async token =>
+                    {
+                        await state.Process.WaitForExitAsync(token).ConfigureAwait(false);
+                        return state.Process.ExitCode;
+                    }, TimeSpan.FromSeconds(18), cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception error)
+            {
+                if (!state.MainDesktopQuit.SignalMayHaveBeenIssued && state.Manifest.MainDesktopQuitMayHaveBeenIssued)
+                {
+                    // Only when no event could have been signaled. On failure to record
+                    // that distinction, leave a conservative unresolved restart marker.
+                    state.Manifest.MainDesktopQuitMayHaveBeenIssued = false;
+                    try { await PersistLaunchManifestAsync(state.Home, state.Manifest, CancellationToken.None).ConfigureAwait(false); }
+                    catch
+                    {
+                        state.Manifest.MainDesktopQuitMayHaveBeenIssued = true;
+                        throw;
+                    }
+                }
+                if (error is OperationCanceledException && !cancellationToken.IsCancellationRequested)
+                    throw new InvalidOperationException("Could not confirm that the managed main Codex is idle.", error);
+                throw;
+            }
+
+            // Hand off the SAME cross-root locking handle before letting the Exited
+            // observer perform teardown. The observer cannot release it between modes.
+            ownership = MainCodexDesktopLease.ReclaimStoppedSession(handle);
+            state.MainDesktopLease = null;
+
+            async ValueTask<IDisposable> HoldVerifiedInventoryAsync(CancellationToken token)
+            {
+                var inventory = await _processRegistry.AcquireProcessLifecycleLeaseAsync(token).ConfigureAwait(false);
+                try
+                {
+                    var (data, _) = ResolveMainDesktopData(installation, verifyAvailable: false);
+                    var home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
+                    if (!IsCurrentManagedMain(state) || state.Process.HasExited || state.Process.Id != state.Manifest.ProcessId ||
+                        state.MultiplexerContext?.DesktopVersion != installation.Version ||
+                        !string.Equals(state.MultiplexerContext.MainCodexHome, home, StringComparison.OrdinalIgnoreCase) ||
+                        !string.Equals(state.Manifest.DesktopUserDataDirectory, data, StringComparison.OrdinalIgnoreCase) ||
+                        !CodexDesktopManagedLauncher.IsRegisteredStoreProcess(state.Process, installation) ||
+                        multiplexer.GetDesktopStatus() is not { Initialized: true, ConnectionId: { } current } || current != connection)
+                        throw new InvalidOperationException("The managed main Codex process, profile, or connection changed before Quit.");
+
+                    EnsureNoUnresolvedMainLaunch(state);
+                    var desktopTree = _processRegistry.GetOwnedDesktopProcessTreeIds(state.Process.Id);
+                    if (!desktopTree.Contains(state.Process.Id))
+                        throw new InvalidOperationException("The managed main Codex process tree could not be verified.");
+                    EnsureNoUnknownMainDesktop(installation, physicalUserDataDirectory: null,
+                        _processRegistry.GetOwnedProcessTreeIds(), desktopTree, state.Manifest.ProcessStartedAt);
+                    // A crash between signaling and cleanup must not let recovery
+                    // infer normal Quit solely because the old PID is missing.
+                    state.Manifest.MainDesktopQuitMayHaveBeenIssued = true;
+                    await PersistLaunchManifestAsync(state.Home, state.Manifest, token).ConfigureAwait(false);
+                    if (state.Process.HasExited || !IsCurrentManagedMain(state) ||
+                        multiplexer.GetDesktopStatus().ConnectionId != connection)
+                        throw new InvalidOperationException("The managed main Codex changed immediately before Quit.");
+                    return inventory;
+                }
+                catch { inventory.Dispose(); throw; }
+            }
+        }
+        finally { state.CompletionGate.Release(); }
+
+        try
+        {
+            // Always finish stopping owned workers and disposing transport, even when
+            // the caller cancelled after signaling. Do not activate Native on failure.
+            await CompleteSessionAsync(state).ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            await state.CompletionGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+            try
+            {
+                if (!state.IsCompleted)
+                    state.MainDesktopLease = ownership.TransferToSession();
+            }
+            finally
+            {
+                state.CompletionGate.Release();
+                ownership.Dispose();
+            }
+            throw new ManagedMainDesktopQuitUnconfirmedException(
+                "The old Managed session could not confirm cleanup. No other mode was opened.", error);
+        }
+        // Report the completed stop even if the caller cancelled after signaling.
+        // Callers hold the lease and check cancellation before any mutation or activation.
+        return ownership;
+    }
+
+    public async ValueTask<IMainDesktopSwitchTransition> AcquireMainDesktopSwitchGuardAsync(
+        ActiveTarget target, bool managedRestartConfirmed, CancellationToken cancellationToken = default)
+    {
+        await _mainDesktopActivation.WaitAsync(cancellationToken).ConfigureAwait(false);
+        MainCodexDesktopLease? ownership = null;
+        try
+        {
+            ThrowIfMainDesktopShuttingDown();
+            var state = FindMainDesktopSession();
+            if (state is not null && !managedRestartConfirmed)
+                throw new MainDesktopSwitchRefusedException("Confirm restarting the Managed main Codex window, or quit it normally before changing the connection.");
+
+            // Do not allow a new independent account launch to take a mutation lock between
+            // Quit and Switch. Other CCC instances still coordinate through the profile locks.
+            if (target is ActiveTarget.ChatGpt { ProfileId: { } accountId })
+                ReserveMainDesktopSwitchAccounts(accountId);
+
+            if (state is not null)
+            {
+                var installation = ResolveDesktopInstallation();
+                ValidateManagedSwitchTarget(target);
+                ownership = await StopManagedMainForTransitionAsync(state, installation, cancellationToken).ConfigureAwait(false);
+                return new MainDesktopSwitchTransition(this, ownership,
+                    token => LaunchManagedMainUnderGateAsync(ownership, installation, target, token));
+            }
+
+            // An external Native owner cannot yet be identified or stopped safely.
+            // Keep the same cross-instance lease even for a Switch while Codex is closed.
+            ownership = AcquireMainDesktopLease();
+            EnsureNoUnresolvedMainLaunch();
+            var discovery = new CodexDesktopDiscovery().Discover();
+            if (discovery.Installation is { } closedInstallation)
+            {
+                var (data, _) = ResolveMainDesktopData(closedInstallation, requireExisting: false);
+                EnsureNoUnknownMainDesktop(closedInstallation, Directory.Exists(data) ? data : null);
+            }
+            else if (discovery.State == CodexDesktopDiscoveryState.NotInstalled)
+            {
+                EnsureNoUnknownMainDesktop(null, null);
+            }
+            else
+            {
+                throw new InvalidOperationException("The installed Codex Desktop could not be verified before switching.");
+            }
+            return new MainDesktopSwitchTransition(this, ownership, reopen: null);
+        }
+        catch (ManagedMainDesktopQuitUnconfirmedException error)
+        {
+            ReleaseMainDesktopSwitch(ownership);
+            throw new MainDesktopSwitchRefusedException(error.Message);
+        }
+        catch
+        {
+            ReleaseMainDesktopSwitch(ownership);
+            throw;
+        }
+    }
+
+    private void ReserveMainDesktopSwitchAccounts(Guid requested)
+    {
+        var accounts = _accountRegistry.Snapshot().Where(account => account.IsActive).Select(account => account.Id)
+            .Append(requested).Distinct().ToArray();
+        lock (_sync)
+        {
+            // An unpublished launch may be starting a separate multiplexer; there is no
+            // admission snapshot to compare yet. Do not race its startup with mutations.
+            if (_launchingProfileIds.Count != 0 || accounts.Any(IsChatGptProfileInUseOutsideMainDesktop))
+                throw new MainDesktopSwitchRefusedException("A ChatGPT account involved in this switch is in use by a separate Codex profile, or another profile is starting. Finish that work before switching.");
+            _mainDesktopSwitchAccounts.UnionWith(accounts);
+        }
+    }
+
+    private void ReleaseMainDesktopSwitch(MainCodexDesktopLease? ownership)
+    {
+        try { ownership?.Dispose(); }
+        finally
+        {
+            lock (_sync) _mainDesktopSwitchAccounts.Clear();
+            _mainDesktopActivation.Release();
+        }
+    }
+
+    private void ValidateManagedSwitchTarget(ActiveTarget target)
+    {
+        switch (target)
+        {
+            case ActiveTarget.Api api when _providerStore.GetById(api.Profile.Id) is
+                { Status: ApiProviderProfileStatus.Active, MultiplexerEnabled: true } provider &&
+                provider.GetEffectiveSelectedModel() is { Length: > 0 } model &&
+                (provider.ModelInventory is null || provider.ModelInventory.Models.Any(item => item.Slug == model && item.Enabled)) &&
+                !string.IsNullOrWhiteSpace(_apiKeyStore.GetApiKeyRevision(provider.EndpointId ?? provider.Id)):
+                return;
+            case ActiveTarget.ChatGpt { ProfileId: { } id } when _accountRegistry.Find(id) is { } account &&
+                account.MultiplexerEnabled && account.HealthStatus != HealthStatus.NeedsReLogin &&
+                !string.Equals(account.AuthMode, "apikey", StringComparison.OrdinalIgnoreCase):
+                var home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
+                if (!HasManagedAccountCredential(account, home)) break;
+                try
+                {
+                    var blob = LoadManagedAuthorization(account, home);
+                    try { _ = VerifyManagedAccount(account, blob); }
+                    finally { CryptographicOperations.ZeroMemory(blob); }
+                    return;
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecretDecryptionException)
+                {
+                    break;
+                }
+        }
+        throw new MainDesktopSwitchRefusedException("The requested connection is not ready for Managed Codex. Verify its credential and enable it for Multiplexer before switching.");
+    }
+
+    private sealed class MainDesktopSwitchTransition(CodexLaunchService owner, MainCodexDesktopLease ownership,
+        Func<CancellationToken, Task<CodexLaunchSession>>? reopen) : IMainDesktopSwitchTransition
+    {
+        private MainCodexDesktopLease? _ownership = ownership;
+        private Func<CancellationToken, Task<CodexLaunchSession>>? _reopen = reopen;
+
+        public bool StoppedManagedDesktop { get; } = reopen is not null;
+
+        public async Task ReopenManagedAsync(CancellationToken cancellationToken)
+        {
+            if (Volatile.Read(ref _ownership) is null || Interlocked.Exchange(ref _reopen, null) is not { } activate)
+                throw new InvalidOperationException("This transition does not permit another Managed restart.");
+            await activate(cancellationToken).ConfigureAwait(false);
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _ownership, null) is { } handle) owner.ReleaseMainDesktopSwitch(handle);
+        }
+    }
+
+    public bool TryBeginMainDesktopShutdown()
+    {
+        if (!_mainDesktopActivation.Wait(0)) return false;
+        try
+        {
+            if (HasRecordedMainSession()) return false;
+            _mainDesktopShutdownRequested = true;
+            return true;
+        }
+        finally { _mainDesktopActivation.Release(); }
+    }
+
+    private bool HasRecordedMainSession()
+    {
+        lock (_sync) return _sessions.Values.Any(state => state.Manifest.DesktopUserDataDirectory is not null);
+    }
+
+    private void ThrowIfMainDesktopShuttingDown()
+    {
+        if (_mainDesktopShutdownRequested)
+            throw new InvalidOperationException("Control Center is shutting down.");
+    }
+
+    private static MainCodexDesktopLease AcquireMainDesktopLease() => MainCodexDesktopLease.Acquire(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+
+    private void EnsureNoUnresolvedMainLaunch(SessionState? owner = null)
+    {
+        if (!Directory.Exists(_paths.LaunchHomesDir) && owner is null) return;
+        var ownerObserved = owner is null;
+        foreach (var home in Directory.EnumerateDirectories(_paths.LaunchHomesDir))
+        {
+            var path = GetManifestPath(home);
+            CodexProfileFiles.ValidateLocalPath(path);
+            if (!_fs.FileExists(path)) continue;
+            LaunchManifest? manifest;
+            try { manifest = CodexManagedLaunchRecord.Deserialize<LaunchManifest>(_fs.ReadAllText(path)); }
+            catch (JsonException) { manifest = null; }
+            if (owner is not null && string.Equals(owner.Home, home, StringComparison.OrdinalIgnoreCase) &&
+                manifest is { RuntimeKind: CodexLaunchRuntimeKind.Desktop, UseManagedWorkspace: true, UseMultipleProviders: true,
+                    ProcessStartMayHaveBeenIssued: true } && manifest.SessionId == owner.Manifest.SessionId &&
+                manifest.ProcessId == owner.Manifest.ProcessId && manifest.ProcessStartedAt == owner.Manifest.ProcessStartedAt &&
+                manifest.DesktopExitSupervisor == owner.Manifest.DesktopExitSupervisor &&
+                string.Equals(manifest.ProcessExecutablePath, owner.Manifest.ProcessExecutablePath, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(manifest.DesktopUserDataDirectory, owner.Manifest.DesktopUserDataDirectory, StringComparison.OrdinalIgnoreCase))
+            {
+                ownerObserved = true;
+                continue;
+            }
+            if (manifest is null || manifest.DesktopUserDataDirectory is not null)
+                throw new InvalidOperationException("A previous launch record could not be excluded as a main Codex session. Recovery data was preserved.");
+        }
+        if (!ownerObserved) throw new InvalidOperationException("The current managed main Codex launch record could not be verified.");
+    }
+
+    public MainCodexDesktopState ReadMainDesktopState()
+    {
+        if (_mainDesktopActivation.CurrentCount == 0) return MainCodexDesktopState.Transition;
+        lock (_sync)
+        {
+            var managed = _sessions.Values.Where(state => state.Manifest.DesktopUserDataDirectory is not null).Take(2).ToArray();
+            if (managed.Length > 0)
+                return managed is [var state] && IsCurrentManagedMain(state)
+                    ? MainCodexDesktopState.Managed : MainCodexDesktopState.Unverified;
+        }
+
+        try
+        {
+            var installation = ResolveDesktopInstallation();
+            var (data, _) = ResolveMainDesktopData(installation);
+            EnsureNoUnknownMainDesktop(installation, data);
+            EnsureNoUnresolvedMainLaunch();
+            return MainCodexDesktopState.NotDetected;
+        }
+        catch (Exception error) when (error is InvalidOperationException or IOException or UnauthorizedAccessException or
+            System.ComponentModel.Win32Exception or NotSupportedException)
+        {
+            return MainCodexDesktopState.Unverified;
+        }
+    }
+
+    private static bool IsCurrentManagedMain(SessionState state) =>
+        state.MainDesktopReady && !state.Recovered && !state.IsCompleted && !state.MainDesktopCleanupFailed &&
+        !state.MainDesktopQuit.SignalMayHaveBeenIssued && state.MainDesktopLease is not null &&
+        state.Backend?.Multiplexer?.GetDesktopStatus() is { Initialized: true, ConnectionId: not null } &&
+        state.Manifest.ProcessExecutablePath is not null &&
+        CodexProcessLifecycle.TryGetStartTime(state.Process) == state.Manifest.ProcessStartedAt &&
+        string.Equals(CodexProcessLifecycle.TryGetExecutablePath(state.Process), state.Manifest.ProcessExecutablePath,
+            StringComparison.OrdinalIgnoreCase);
+
+    private CodexLaunchProfile ResolveMainDesktopLaunch()
+    {
+        var mainHome = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
+        var config = Path.Combine(mainHome, "config.toml");
+        CodexProfileFiles.ValidateLocalPath(config);
+        if (_activeTargetResolver is null)
+            throw new InvalidOperationException("The active connection for the main Codex could not be verified.");
+        var activeAccounts = _accountRegistry.Snapshot().Where(account => account.IsActive).Take(2).ToArray();
+        var account = activeAccounts is [var active] ? active : null;
+        var target = _activeTargetResolver.ResolveActiveTarget(config, account?.Id);
+        var profile = CreateMainDesktopLaunch(target, account);
+        if (profile.TargetKind == CodexLaunchTargetKind.ChatGptAccount)
+        {
+            var authorization = LoadManagedAuthorization(account!, mainHome);
+            try { _ = VerifyManagedAccount(account!, authorization); }
+            finally { CryptographicOperations.ZeroMemory(authorization); }
+        }
+        return profile;
+    }
+
+    internal static CodexLaunchProfile CreateMainDesktopLaunch(ActiveTarget target, ProfileMetadata? activeAccount)
+    {
+        var (kind, credential) = target switch
+        {
+            ActiveTarget.Api { Profile: { Status: ApiProviderProfileStatus.Active, MultiplexerEnabled: true } api } =>
+                (CodexLaunchTargetKind.ApiProvider, api.Id),
+            ActiveTarget.ChatGpt { ProfileId: { } id } when activeAccount?.Id == id &&
+                activeAccount.IsActive && activeAccount.MultiplexerEnabled && activeAccount.HealthStatus != HealthStatus.NeedsReLogin &&
+                !string.Equals(activeAccount.AuthMode, "apikey", StringComparison.OrdinalIgnoreCase) =>
+                (CodexLaunchTargetKind.ChatGptAccount, id),
+            _ => throw new InvalidOperationException("The active main Codex connection is not verified and enabled for Multiplexer. No alternate connection was selected."),
+        };
+        // Stable internal launch identity. It is not saved or listed as a Launch Profile.
+        return new()
+        {
+            Id = new Guid("128be865-5da1-4815-a129-59672c82c756"),
+            Name = "Main Codex",
+            TargetKind = kind,
+            CredentialProfileId = credential,
+            RuntimeKind = CodexLaunchRuntimeKind.Desktop,
+            UseManagedWorkspace = true,
+            UseMultipleProviders = true,
+            UseMainDesktop = true,
+        };
     }
 
     private static void ActivateDesktopWindow(Process process)
@@ -320,6 +786,8 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
 
     private async Task<CodexLaunchSession> LaunchCoreAsync(
         CodexLaunchProfile profile,
+        MainCodexDesktopLease? mainDesktopLease,
+        CodexDesktopInstallation? expectedInstallation,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(profile);
@@ -344,6 +812,8 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         var desktopInstallation = profile.RuntimeKind == CodexLaunchRuntimeKind.Desktop
             ? ResolveDesktopInstallation()
             : null;
+        if (expectedInstallation is not null && desktopInstallation != expectedInstallation)
+            throw new InvalidOperationException("The main Codex installation changed during startup.");
         if (profile.UseManagedWorkspace && !CodexManagedDesktopBackend.Supports(desktopInstallation))
         {
             throw new InvalidOperationException("The managed workspace requires a supported Codex Desktop build.");
@@ -353,15 +823,17 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         var arguments = CodexProcessLauncher.ParseProfileArguments(profile.Arguments);
         CodexProfileConfiguration.ValidateLaunchArguments(arguments);
         var workingDirectory = CodexProcessLauncher.ResolveWorkingDirectory(profile.WorkingDirectory);
+        using var homeLease = profile.UseMainDesktop ? null : CodexLaunchHomeLease.Acquire(_paths.Root, profile.Id);
         var home = GetHomePath(_paths.LaunchHomesDir, profile);
         var mainHome = profile.UseMainDesktop
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex") : null;
         string? mainDesktopData = null;
         string? mainDesktopStartupPath = null;
         if (profile.UseMainDesktop)
+        {
+            if (mainDesktopLease is null) throw new InvalidOperationException("Main Codex transition has no ownership lease.");
             (mainDesktopData, mainDesktopStartupPath) = ResolveMainDesktopData(desktopInstallation!);
-        using var mainDesktopLease = mainDesktopData is null ? null : MainCodexDesktopLease.Acquire(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+        }
         CodexProfileFiles.ValidateLocalPath(GetManifestPath(home));
         CodexProfileFiles.ValidateLocalPath(CodexRuntimeAuthFile.GetPath(home));
         if (_fs.FileExists(GetManifestPath(home)) || _fs.FileExists(CodexRuntimeAuthFile.GetPath(home)))
@@ -370,6 +842,8 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                 "This launch profile has a prior session that still needs credential recovery. Its isolated home was preserved; restart Switchboard or resolve the saved session before launching again.");
         }
 
+        // Invalidate before any change to the launch home, including a subsequently failed launch.
+        homeLease?.InvalidateStopReceipt();
         _fs.CreateDirectory(home);
         try
         {
@@ -394,12 +868,10 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         var retainBackendAfterFailure = false;
         byte[]? authJson = null;
         CodexCredentialCommand? credentialCommand = null;
-        string? sharedSqliteHome = null;
         string? initialFingerprint = null;
         string credentialName;
         string? model = null;
         ApiProviderProfile? provider = null;
-        CodexModelOverrides? modelOverrides = null;
         EffectiveToolPolicy? toolPolicy = null;
         string? catalogPath = null;
         Guid? credentialOwnerId = null;
@@ -499,8 +971,6 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                     {
                         throw new InvalidOperationException("The exact model is not enabled in the selected API provider's inventory.");
                     }
-
-                    modelOverrides = inventoryItem.UserOverrides ?? provider.ModelOverrides;
                 }
                 else
                 {
@@ -508,8 +978,6 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                     {
                         throw new InvalidOperationException("The exact API model cannot be validated because this provider has no inventory. Select its current model or refresh its inventory first.");
                     }
-
-                    modelOverrides = provider.ModelOverrides;
                 }
 
                 catalogPath = _catalogService.EnsureProfileModelCatalog(provider, toolPolicy: toolPolicy);
@@ -522,21 +990,13 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                 credentialName = provider.DisplayName;
             }
 
-            if (profile.ShareChatsWithMainCodex)
-            {
-                sharedSqliteHome = ResolveMainSqliteHome();
-                _sharedStorage.Prepare(home, _paths.Codex.CodexHome, sharedSqliteHome);
-            }
-            else
-            {
-                _sharedStorage.Remove(home);
-            }
+            _sharedStorage.Remove(home);
 
             var connection = _paths.GetCodexProfileFiles(profile.CredentialProfileId,
                 api: profile.TargetKind == CodexLaunchTargetKind.ApiProvider);
             var revision = profile.UseMultipleProviders ? default :
-                WriteHomeConfiguration(connection, provider, model, modelOverrides, catalogPath, toolPolicy, home,
-                    sharedSqliteHome, credentialCommand, credentialOwnerId ?? profile.CredentialProfileId,
+                WriteHomeConfiguration(connection, provider, model, catalogPath, toolPolicy, home,
+                    credentialCommand, credentialOwnerId ?? profile.CredentialProfileId,
                     credentialRevision ?? initialFingerprint!, executable, desktopInstallation?.Version);
             model = revision.Settings?.Model;
             if (profile.UseManagedWorkspace)
@@ -667,10 +1127,14 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                 {
                     // A regular Store launch does not participate in the CCC lease and may
                     // have opened the Electron profile while the managed backend was preparing.
-                    EnsureMainDesktopProfileAvailable(mainDesktopData);
+                    EnsureNoUnknownMainDesktop(desktopInstallation!, mainDesktopData, _processRegistry.GetOwnedProcessTreeIds());
+                    var current = ResolveMainDesktopLaunch();
+                    if (ResolveDesktopInstallation() != desktopInstallation || current.TargetKind != profile.TargetKind ||
+                        current.CredentialProfileId != profile.CredentialProfileId)
+                        throw new InvalidOperationException("The main Codex installation or active connection changed during startup.");
                 }
                 startedProcess = CodexProcessLauncher.Start(new CodexProcessLaunchOptions(
-                    executable, arguments, workingDirectory, mainHome ?? home, sharedSqliteHome,
+                    executable, arguments, workingDirectory, mainHome ?? home, null,
                     ApiKeyEnvironmentVariable: ApiKeyEnvironmentVariable,
                     DesktopInstallation: desktopInstallation,
                     EnableLoopbackDebugging: desktopInstallation is not null,
@@ -689,7 +1153,12 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             // Publish the verified identity together. Recovery cannot use a PID without its start time.
             await PersistLaunchManifestAsync(home, manifest, CancellationToken.None).ConfigureAwait(false);
             var presentation = ToSession(manifest, home);
-            var state = new SessionState(startedProcess, home, manifest, presentation, profileLock);
+            var state = new SessionState(startedProcess, home, manifest, presentation, profileLock)
+            {
+                CanRecordWorkspaceStop = desktopInstallation is not null && CodexStoppedWorkspaceReceipt.IsQualified(desktopInstallation) &&
+                    IsIsolatedDesktop(profile) && homeLease is not null && backend is null && manifest.DesktopExitSupervisor is not null &&
+                    string.Equals(manifest.ProcessExecutablePath, desktopInstallation.ExecutablePath, StringComparison.OrdinalIgnoreCase),
+            };
             createdState = state;
             state.Backend = backend;
             state.MultiplexerContext = multiplexerContext;
@@ -711,6 +1180,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             lock (_sync)
             {
                 state.MainDesktopLease = mainDesktopLease?.TransferToSession();
+                state.HomeLease = homeLease?.TransferToSession();
                 _sessions.Add(sessionId, state);
             }
 
@@ -793,9 +1263,11 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                         profileLock);
                     retainedState.Backend = backend;
                     retainedState.MainDesktopReady = false;
+                    retainedState.CanRecordWorkspaceStop = false;
                     lock (_sync)
                     {
                         retainedState.MainDesktopLease ??= mainDesktopLease?.TransferToSession();
+                        retainedState.HomeLease ??= homeLease?.TransferToSession();
                         _sessions[manifest.SessionId] = retainedState;
                     }
 
@@ -854,7 +1326,10 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         }
     }
 
-    public async Task StopSessionAsync(Guid sessionId, CancellationToken cancellationToken = default)
+    public Task StopSessionAsync(Guid sessionId, CancellationToken cancellationToken = default) =>
+        StopSessionCoreAsync(sessionId, explicitStop: true, cancellationToken);
+
+    private async Task StopSessionCoreAsync(Guid sessionId, bool explicitStop, CancellationToken cancellationToken)
     {
         SessionState? state;
         lock (_sync)
@@ -866,14 +1341,19 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         {
             return;
         }
+        if (state.Manifest.DesktopUserDataDirectory is not null)
+            throw new InvalidOperationException("Finish active work and use the main Codex window's Quit command. Control Center cannot verify an orderly stop remotely.");
 
         // The Exited observer also completes the session and disposes this Process.
         await state.CompletionGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             if (state.IsCompleted) return;
-            await CodexProcessLifecycle.StopAsync(state.Process, state.Presentation.RuntimeKind, sessionId,
-                DesktopExitSupervisor, state.Manifest.DesktopExitSupervisor, cancellationToken).ConfigureAwait(false);
+            if (!explicitStop || !await TryStopForWorkspaceCopyAsync(state, cancellationToken).ConfigureAwait(false))
+            {
+                await CodexProcessLifecycle.StopAsync(state.Process, state.Presentation.RuntimeKind, sessionId,
+                    DesktopExitSupervisor, state.Manifest.DesktopExitSupervisor, cancellationToken).ConfigureAwait(false);
+            }
         }
         finally
         {
@@ -882,16 +1362,37 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         await CompleteSessionAsync(state).ConfigureAwait(false);
     }
 
+    private static async Task<bool> TryStopForWorkspaceCopyAsync(SessionState state, CancellationToken cancellationToken)
+    {
+        if (!state.CanRecordWorkspaceStop || state.Recovered || state.Process.HasExited ||
+            CodexProcessLifecycle.TryGetStartTime(state.Process) != state.Manifest.ProcessStartedAt)
+            return false;
+
+        cancellationToken.ThrowIfCancellationRequested();
+        using var supervisor = DesktopExitSupervisor.TryRequestStop(state.Manifest.SessionId, state.Manifest.DesktopExitSupervisor);
+        if (supervisor is null) return false;
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(18));
+        try { await state.Process.WaitForExitAsync(timeout.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException("The managed Codex Desktop process is still running. Use that instance's Quit command to finish closing the profile.");
+        }
+        state.ObservedWorkspaceStop = state.Process.ExitCode == 0;
+        return true;
+    }
+
     public async Task StopAllAsync(CancellationToken cancellationToken = default)
     {
         Guid[] sessionIds;
         lock (_sync)
         {
-            sessionIds = _sessions.Values.Where(state => !state.Recovered)
+            sessionIds = _sessions.Values.Where(state => !state.Recovered && state.Manifest.DesktopUserDataDirectory is null)
                 .Select(state => state.Manifest.SessionId).ToArray();
         }
 
-        await Task.WhenAll(sessionIds.Select(sessionId => StopSessionAsync(sessionId, cancellationToken)))
+        await Task.WhenAll(sessionIds.Select(sessionId => StopSessionCoreAsync(sessionId, explicitStop: false, cancellationToken)))
             .ConfigureAwait(false);
     }
 
@@ -911,11 +1412,13 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             }
 
             LaunchManifest? manifest;
+            string observedRecord;
             try
             {
                 CodexProfileFiles.ValidateLocalPath(manifestPath);
                 CodexProfileFiles.ValidateLocalPath(CodexRuntimeAuthFile.GetPath(home));
-                manifest = CodexManagedLaunchRecord.Deserialize<LaunchManifest>(_fs.ReadAllText(manifestPath));
+                observedRecord = _fs.ReadAllText(manifestPath);
+                manifest = CodexManagedLaunchRecord.Deserialize<LaunchManifest>(observedRecord);
             }
             catch
             {
@@ -927,6 +1430,14 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             {
                 continue;
             }
+            if (manifest.DesktopUserDataDirectory is not null && manifest.MainDesktopQuitMayHaveBeenIssued)
+            {
+                PublishWarning("An interrupted main Codex Quit could not be verified. Its launch record was preserved; use the existing Codex window if present.");
+                continue;
+            }
+
+            using var recoveryLease = TryAcquireRecoveryHomeLease(manifest, manifestPath, observedRecord, out var deferRecovery);
+            if (deferRecovery) continue;
 
             var runtimeKind = ResolveRuntimeKind(manifest, home);
             manifest.RuntimeKind = runtimeKind;
@@ -974,17 +1485,36 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                     {
                         Recovered = true,
                     };
+                    try
+                    {
+                        using (_processRegistry.AcquireProcessLifecycleLease())
+                        {
+                            // Keep the process identifiable for recovery, but do not inherit permission to stop it at exit.
+                            _processRegistry.RegisterOwnedProcess(process, allowForceTerminationOnShutdown: false);
+                        }
+                    }
+                    catch
+                    {
+                        profileLock?.Dispose();
+                        throw;
+                    }
                     lock (_sync)
                     {
+                        state.HomeLease = recoveryLease?.TransferToSession();
                         _sessions[manifest.SessionId] = state;
                     }
-
-                    using (_processRegistry.AcquireProcessLifecycleLease())
+                    try { WatchProcess(state); }
+                    catch
                     {
-                        // Keep the process identifiable for recovery, but do not inherit permission to stop it at exit.
-                        _processRegistry.RegisterOwnedProcess(process, allowForceTerminationOnShutdown: false);
+                        lock (_sync)
+                        {
+                            _sessions.Remove(manifest.SessionId);
+                            state.HomeLease?.Dispose();
+                        }
+                        state.ProfileLock?.Dispose();
+                        _processRegistry.UnregisterOwnedProcess(manifest.ProcessId);
+                        throw;
                     }
-                    WatchProcess(state);
                     continue;
                 }
                 catch (Exception ex)
@@ -1007,6 +1537,34 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                 RecoverExitedSession(home, manifest);
             }
         }
+    }
+
+    private CodexLaunchHomeLease? TryAcquireRecoveryHomeLease(LaunchManifest manifest, string manifestPath,
+        string observedRecord, out bool deferRecovery)
+    {
+        deferRecovery = false;
+        if (manifest.DesktopUserDataDirectory is not null || manifest.LaunchProfileId == Guid.Empty) return null;
+
+        CodexLaunchHomeLease? lease = null;
+        try
+        {
+            lease = CodexLaunchHomeLease.TryAcquire(_paths.Root, manifest.LaunchProfileId);
+            // Do not recover from the optimistic read if another owner changed the launch receipt.
+            if (lease is not null && _fs.FileExists(manifestPath) &&
+                string.Equals(_fs.ReadAllText(manifestPath), observedRecord, StringComparison.Ordinal))
+            {
+                // An unresolved native session cannot coexist with a previous proof of Stop.
+                lease.InvalidateStopReceipt();
+                return lease;
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or IdentityNotMappedException or InvalidDataException)
+        {
+            PublishWarning("Could not verify exclusive ownership of a saved Codex profile. Its recovery data was preserved.");
+        }
+        lease?.Dispose();
+        deferRecovery = true;
+        return null;
     }
 
     private bool TrySecureCredentialHome(string home, string profileName)
@@ -1111,6 +1669,9 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                 return;
             }
 
+            if (state.MainDesktopCleanupFailed)
+                throw new InvalidOperationException("The prior main Codex transport cleanup did not finish.");
+
             if (state.ProfileFolderCancellation is { } folderCancellation)
             {
                 await folderCancellation.CancelAsync().ConfigureAwait(false);
@@ -1133,7 +1694,11 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
 
             var authPath = CodexRuntimeAuthFile.GetPath(state.Home);
             var manifestPath = GetManifestPath(state.Home);
-            var keepRecoveryData = false;
+            var keepRecoveryData = state.Manifest.MainDesktopQuitMayHaveBeenIssued &&
+                (!state.Process.HasExited || state.Process.ExitCode != 0);
+            if (keepRecoveryData) PublishWarning("Managed Codex did not confirm an orderly exit. Its launch record was preserved.");
+            state.MainDesktopQuit.Dispose(); // Release admission only after all owned workers and transport are gone.
+
             if (!state.Manifest.UseManagedWorkspace && state.ProfileLock is not null && _fs.FileExists(authPath))
             {
                 keepRecoveryData = !TrySecureCredentialHome(state.Home, state.Manifest.ProfileName);
@@ -1180,6 +1745,14 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             {
                 if (!state.Manifest.UseManagedWorkspace) _fs.Delete(authPath);
                 _fs.Delete(manifestPath);
+                if (state.ObservedWorkspaceStop && state.HomeLease is { } homeLease)
+                {
+                    try { CodexStoppedWorkspaceReceipt.Record(homeLease, state.Manifest.SessionId, state.Home); }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                    {
+                        PublishWarning("Codex stopped, but its workspace stop receipt could not be saved.");
+                    }
+                }
             }
 
             state.ProfileLock?.Dispose();
@@ -1188,6 +1761,8 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             lock (_sync)
             {
                 _sessions.Remove(state.Manifest.SessionId);
+                state.HomeLease?.Dispose();
+                state.HomeLease = null;
             }
             state.MainDesktopLease?.Dispose();
             state.MainDesktopLease = null;
@@ -1195,6 +1770,15 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             state.IsCompleted = true;
             state.Process.Dispose();
             PublishSessionsChanged();
+        }
+        catch
+        {
+            if (state.Manifest.DesktopUserDataDirectory is not null && !state.IsCompleted && !state.MainDesktopCleanupFailed)
+            {
+                state.MainDesktopCleanupFailed = true;
+                PublishWarning("Main Codex transport cleanup could not be verified. The session remains reserved.");
+            }
+            throw;
         }
         finally
         {
@@ -1276,17 +1860,17 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
 
     private (CodexProfileRevision Revision, CodexProfileModelSettings Settings, CodexIsolatedConfig Configuration,
         CodexProfileRevisionStore Store) WriteHomeConfiguration(
-        CodexProfileFiles connection, ApiProviderProfile? provider, string? model, CodexModelOverrides? modelOverrides,
-        string? catalogPath, EffectiveToolPolicy? toolPolicy, string home, string? sharedSqliteHome,
+        CodexProfileFiles connection, ApiProviderProfile? provider, string? model,
+        string? catalogPath, EffectiveToolPolicy? toolPolicy, string home,
         CodexCredentialCommand? credentialCommand, Guid owner, string authorization, string executable, Version? desktopVersion)
     {
-        var route = provider is null ? null : BuildProfileRoute(provider, toolPolicy, credentialCommand);
-        if (provider is not null && ApiProviderLegacyModelDefaults.CanImport(provider))
+        if (provider is not null)
         {
+            ImportLegacyTransportTimings(connection, provider);
             ImportLegacyModelDefaults(connection, provider);
-            modelOverrides = null;
         }
-        var trusted = new CodexIsolatedConfig(model, route, modelOverrides, catalogPath, sharedSqliteHome)
+        var route = provider is null ? null : BuildProfileRoute(provider, toolPolicy, credentialCommand);
+        var trusted = new CodexIsolatedConfig(model, route, CatalogPath: catalogPath)
         {
             DesktopVersion = desktopVersion,
         };
@@ -1375,14 +1959,12 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             }
 
             var selected = string.IsNullOrWhiteSpace(launchModel) ? provider.GetEffectiveSelectedModel() : launchModel;
-            var inventory = provider.ModelInventory?.Models.FirstOrDefault(item => item.Slug == selected);
             var catalog = _catalogService.FindPublishedProfileModelCatalog(provider, policy, catalogRuntime)
                 ?? throw new InvalidDataException("The model catalog has no published revision for this connection.");
             trusted = startup with
             {
                 Model = selected,
                 Provider = route,
-                ModelOverrides = ApiProviderLegacyModelDefaults.CanImport(provider) ? null : inventory?.UserOverrides ?? provider.ModelOverrides,
                 CatalogPath = catalog,
             };
         }
@@ -1405,6 +1987,18 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             PublishWarning($"Existing config.toml settings took priority over legacy model defaults ({string.Join(", ", result.RetainedKeys)}). The legacy values were kept in the profile's migration receipt.");
     }
 
+    private void ImportLegacyTransportTimings(CodexProfileFiles files, ApiProviderProfile profile)
+    {
+        files.EnsureConfiguration(profile.StableCodexProviderId);
+        if (profile.TransportOverrides is not { } transport) return;
+        var result = CodexLegacyModelDefaults.ImportTransport(files, profile.StableCodexProviderId,
+            transport.RequestMaxRetries, transport.StreamMaxRetries, transport.StreamIdleTimeoutMs, transport.WebSocketConnectTimeoutMs);
+        if (result.ExternalEditKept)
+            PublishWarning("An external config.toml edit won over the legacy transport settings import. The profile and migration receipt were kept.");
+        else if (result.RetainedKeys.Count > 0)
+            PublishWarning($"Existing config.toml settings took priority over legacy transport timings ({string.Join(", ", result.RetainedKeys)}).");
+    }
+
     private static string ProfileCredentialRevision(string authorization) =>
         CodexProfileRevisionStore.Hash(Encoding.UTF8.GetBytes(authorization));
 
@@ -1414,9 +2008,8 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         var transport = provider.TransportOverrides;
         return new(provider.StableCodexProviderId, provider.DisplayName, provider.BaseUrl, provider.WireApi, string.Empty,
             toolPolicy?.AllowHostedWebSearch, toolPolicy?.AllowStandaloneWebSearch == true,
-            transport?.RequestMaxRetries, transport?.StreamMaxRetries, transport?.StreamIdleTimeoutMs,
-            transport?.WebSocketConnectTimeoutMs, transport?.SupportsWebSockets, transport?.SupportsStandaloneWebSearch,
-            transport?.QueryParams, transport?.HttpHeaders, transport?.EnvHttpHeaders)
+            SupportsWebSockets: transport?.SupportsWebSockets, SupportsStandaloneWebSearch: transport?.SupportsStandaloneWebSearch,
+            QueryParams: transport?.QueryParams, HttpHeaders: transport?.HttpHeaders, EnvHttpHeaders: transport?.EnvHttpHeaders)
         {
             CredentialCommand = command,
         };
@@ -1427,7 +2020,8 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
 
     private void OnProfileRevisionChanged(object? sender, EventArgs args) => PublishSessionsChanged();
 
-    private static (string DataPath, string StartupPath) ResolveMainDesktopData(CodexDesktopInstallation installation)
+    private static (string DataPath, string StartupPath) ResolveMainDesktopData(CodexDesktopInstallation installation,
+        bool requireExisting = true, bool verifyAvailable = true)
     {
         // This is the regular Electron profile of the currently qualified Store build.
         if (installation.PackageFamilyName != "OpenAI.Codex_2p2nqsd0c76g0" ||
@@ -1441,10 +2035,10 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             "Codex", "web", "Codex");
         var path = File.Exists(Path.Combine(packaged, "Local State")) ? packaged : regular;
         CodexProfileFiles.ValidateLocalPath(path);
-        if (!File.Exists(Path.Combine(path, "Local State")))
+        if (requireExisting && !File.Exists(Path.Combine(path, "Local State")))
             throw new DirectoryNotFoundException("The main Codex Desktop profile was not found.");
         // Windows redirects the regular Chromium startup path into the package's LocalCache.
-        EnsureMainDesktopProfileAvailable(path);
+        if (requireExisting && verifyAvailable) EnsureMainDesktopProfileAvailable(path);
         return (path, regular);
     }
 
@@ -1459,6 +2053,49 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             throw new InvalidOperationException("Close the regular Codex window before launching this profile.", exception);
         }
     }
+
+    private static void EnsureNoUnknownMainDesktop(CodexDesktopInstallation? installation, string? physicalUserDataDirectory,
+        IReadOnlyCollection<int>? verifiedOwnedProcesses = null, IReadOnlyCollection<int>? verifiedDesktopTree = null,
+        DateTimeOffset desktopStartedAt = default)
+    {
+        if (physicalUserDataDirectory is not null) EnsureMainDesktopProfileAvailable(physicalUserDataDirectory);
+        // A missing Chromium lock file is not evidence that the exact Store package is idle.
+        // Until ownership of an external process is proven, never close it or start a second writer.
+        var packageRoot = installation is null ? null :
+            Path.TrimEndingDirectorySeparator(installation.InstallLocation) + Path.DirectorySeparatorChar;
+        var embeddedCli = installation is null ? null : Path.Combine(installation.InstallLocation, "app", "resources", "codex.exe");
+        using var current = Process.GetCurrentProcess();
+        var sessionId = current.SessionId;
+        var names = new[] { "ChatGPT", "codex", Path.GetFileNameWithoutExtension(installation?.ExecutablePath) ?? "ChatGPT" };
+        foreach (var name in names.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var processes = Process.GetProcessesByName(name);
+            try
+            {
+                foreach (var process in processes)
+                {
+                    if (process.HasExited || process.SessionId != sessionId) continue;
+                    var executable = CodexProcessLifecycle.TryGetExecutablePath(process);
+                    if (embeddedCli is not null && verifiedOwnedProcesses?.Contains(process.Id) == true &&
+                        string.Equals(executable, embeddedCli, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (installation is not null && verifiedDesktopTree?.Contains(process.Id) == true &&
+                        string.Equals(executable, installation.ExecutablePath, StringComparison.OrdinalIgnoreCase) &&
+                        CodexProcessLifecycle.TryGetStartTime(process) is { } started && started >= desktopStartedAt)
+                        continue;
+                    if (IsStoreDesktopProcessPath(executable, packageRoot) ||
+                        (executable is null && !process.HasExited))
+                        throw new InvalidOperationException("A running Codex process could not be excluded as an owner of the main profile. Finish active work and quit the main Codex normally before retrying.");
+                }
+            }
+            finally { foreach (var process in processes) process.Dispose(); }
+        }
+    }
+
+    internal static bool IsStoreDesktopProcessPath(string? executable, string? installedPackageDirectoryPrefix) =>
+        executable is not null &&
+        ((installedPackageDirectoryPrefix is not null && executable.StartsWith(installedPackageDirectoryPrefix, StringComparison.OrdinalIgnoreCase)) ||
+         executable.Contains(@"\WindowsApps\OpenAI.Codex_", StringComparison.OrdinalIgnoreCase));
 
     private string ResolveMainSqliteHome(string? primaryHome = null)
     {
@@ -1591,7 +2228,12 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             throw new InvalidOperationException("Choose a valid runtime and ChatGPT account or API provider for the launch profile.");
         }
 
-        if (profile.UseManagedWorkspace && (profile.RuntimeKind != CodexLaunchRuntimeKind.Desktop || profile.ShareChatsWithMainCodex))
+        if (profile.ShareChatsWithMainCodex)
+        {
+            throw new InvalidOperationException(
+                "Live sharing with the primary Codex home is disabled because its SQLite and history writers are not coordinated. No primary workspace data was transferred.");
+        }
+        if (profile.UseManagedWorkspace && profile.RuntimeKind != CodexLaunchRuntimeKind.Desktop)
         {
             throw new InvalidOperationException("The managed workspace requires a Desktop launch with its own native storage.");
         }
@@ -1673,10 +2315,15 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         public LaunchManifest Manifest { get; } = manifest;
         public CodexLaunchSession Presentation { get; } = presentation;
         public bool Recovered { get; init; }
+        public bool CanRecordWorkspaceStop { get; set; }
+        public bool ObservedWorkspaceStop { get; set; }
         public bool MainDesktopReady { get; set; }
+        public bool MainDesktopCleanupFailed { get; set; }
         public IDisposable? ProfileLock { get; set; } = profileLock;
         public FileStream? MainDesktopLease { get; set; }
+        public FileStream? HomeLease { get; set; }
         public SemaphoreSlim CompletionGate { get; } = new(1, 1);
+        public ManagedMainDesktopQuit MainDesktopQuit { get; } = new();
         public bool IsCompleted { get; set; }
         public bool WatcherAttached { get; set; }
         public CodexProfileRevisionCoordinator? Revisions { get; set; }
@@ -1694,6 +2341,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         public bool UseManagedWorkspace { get; set; }
         public bool UseMultipleProviders { get; set; }
         public string? DesktopUserDataDirectory { get; set; }
+        public bool MainDesktopQuitMayHaveBeenIssued { get; set; }
         public CodexLaunchTargetKind TargetKind { get; set; }
         public Guid CredentialProfileId { get; set; }
         public Guid? CredentialOwnerId { get; set; }

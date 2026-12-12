@@ -88,6 +88,7 @@ public sealed partial class MainWindow : Window
     private readonly IProcessManager _processManager;
     private readonly IGlobalHotkeyService _globalHotkeyService;
     private readonly ICommonDialogService _dialogs;
+    private readonly ICodexLaunchService _managedLaunches;
     private readonly AppSettings _settings;
     private readonly MenuFlyout _trayMenu = new();
     private TaskbarIcon? TrayIcon { get; set; }
@@ -126,6 +127,7 @@ public sealed partial class MainWindow : Window
         _globalHotkeyService = globalHotkeyService ?? throw new ArgumentNullException(nameof(globalHotkeyService));
         _dialogs = dialogs ?? throw new ArgumentNullException(nameof(dialogs));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+        _managedLaunches = managedLaunches ?? throw new ArgumentNullException(nameof(managedLaunches));
 
         Root.Initialize(shellViewModel, settingsVmFactory, paths, modelCatalogs, managedLaunches);
         StartupTracer.Instance.RecordMilestone("T8:ShellResolved");
@@ -204,11 +206,17 @@ public sealed partial class MainWindow : Window
         _shutdownInProgress = true;
         try
         {
+            if (!_managedLaunches.TryBeginMainDesktopShutdown())
+            {
+                _exitRequestedFromTray = false;
+                BringToFront();
+                var loc = Strings.Current;
+                await _dialogs.ShowMessageAsync(loc.MainCodexSection, loc.MainCodexQuitBeforeExit);
+                return;
+            }
+
             if (Application.Current is App app)
                 await app.ShutdownHostAsync();
-        }
-        finally
-        {
             _shutdownCompleted = true;
             Close();
             // The native tray icon owns a dispatcher/window handle independently
@@ -216,6 +224,7 @@ public sealed partial class MainWindow : Window
             // graceful host shutdown so tray Exit cannot leave a hidden process.
             Application.Current.Exit();
         }
+        finally { _shutdownInProgress = false; }
     }
 
     private void OnWindowClosed(object sender, WindowEventArgs args)

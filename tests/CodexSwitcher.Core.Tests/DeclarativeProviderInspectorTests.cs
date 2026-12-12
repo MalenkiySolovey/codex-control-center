@@ -109,6 +109,55 @@ public sealed class DeclarativeProviderInspectorTests
     }
 
     [Fact]
+    public async Task CatalogModelMetadataSurvivesAdapterAndStaysScopedToTheConnection()
+    {
+        const string slug = "same:exact-slug";
+        var mock = new MockHttpHandler
+        {
+            ResponseFactory = request => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(request.RequestUri!.Host == "api.one.test"
+                    ? """{"data":[{"id":"same:exact-slug","window":42000,"efforts":["low","medium"],"suggested":"medium"}]}"""
+                    : """{"data":[{"id":"same:exact-slug","window":96000,"efforts":["high"],"suggested":"high"}]}""",
+                    Encoding.UTF8, "application/json"),
+            },
+        };
+        using var client = new HttpClient(mock);
+        using var inspector = new DeclarativeProviderInspector(client);
+        foreach (var (host, limit, efforts, suggested) in new[]
+        {
+            ("api.one.test", 42000L, new[] { "low", "medium" }, "medium"),
+            ("api.two.test", 96000L, new[] { "high" }, "high"),
+        })
+        {
+            var descriptor = CreateTestDescriptor(host: host);
+            descriptor.Capabilities.Models!.Response = new RecipeResponseMapping
+            {
+                ModelMetadata = new()
+                {
+                    ContextWindowPointer = "/window",
+                    ReasoningEffortsPointer = "/efforts",
+                    DefaultReasoningEffortPointer = "/suggested",
+                },
+            };
+            descriptor = JsonSerializer.Deserialize<ProviderDescriptor>(JsonSerializer.SerializeToUtf8Bytes(descriptor))!;
+            Assert.True(ProviderCatalogLoader.ValidateProviderDescriptor(descriptor, out var error), error);
+            var profile = new CodexSwitcher.Core.Providers.Models.ApiProviderProfile { BaseUrl = $"https://{host}/v1" };
+            var snapshot = await inspector.DiscoverModelsAsync(descriptor, profile.BaseUrl, "synthetic-key");
+            Assert.Equal(slug, Assert.Single(snapshot.Models));
+            profile.ModelInventory = new();
+            profile.ModelInventory.ApplyModelObservation(snapshot with { ModelObservationScope = profile.Id.ToString() });
+            var model = Assert.Single(profile.ModelInventory.Models);
+            var effective = new CodexSwitcher.Core.Providers.Services.EffectiveModelDescriptorResolver().ResolveDescriptor(model, profile);
+            Assert.Equal(slug, effective.Slug);
+            Assert.Equal(limit, effective.ContextWindow);
+            Assert.Equal(efforts, effective.SupportedReasoningEfforts);
+            Assert.Equal(suggested, effective.DefaultReasoningEffort);
+        }
+        Assert.Equal(2, mock.RequestHistory.Count);
+    }
+
+    [Fact]
     public async Task InspectAsync_BearerAuth_AttachesAuthorizationHeader()
     {
         var mock = new MockHttpHandler

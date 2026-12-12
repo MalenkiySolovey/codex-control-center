@@ -63,9 +63,6 @@ public sealed partial class LaunchProfilesViewModel : ObservableObject, IDisposa
     public partial string Model { get; set; } = string.Empty;
 
     [ObservableProperty]
-    public partial bool ShareChatsWithMainCodex { get; set; }
-
-    [ObservableProperty]
     public partial bool UseManagedWorkspace { get; set; }
 
     [ObservableProperty]
@@ -79,7 +76,7 @@ public sealed partial class LaunchProfilesViewModel : ObservableObject, IDisposa
 
     public bool ShowApiModel => SelectedTargetKindIndex == 1;
     public bool ShowDesktopRuntimeWarning => SelectedRuntimeKindIndex == 1;
-    public bool ShowManagedWorkspace => SelectedRuntimeKindIndex == 1 && !ShareChatsWithMainCodex;
+    public bool ShowManagedWorkspace => SelectedRuntimeKindIndex == 1;
     public bool HasProfiles => Profiles.Count > 0;
     public bool ShowNoSearchResults => HasProfiles && FilteredProfiles.Count == 0;
     public bool HasRunningSessions => RunningSessions.Count > 0;
@@ -129,8 +126,6 @@ public sealed partial class LaunchProfilesViewModel : ObservableObject, IDisposa
         OnPropertyChanged(nameof(ShowDesktopRuntimeWarning));
         OnPropertyChanged(nameof(ShowManagedWorkspace));
     }
-
-    partial void OnShareChatsWithMainCodexChanged(bool value) => OnPropertyChanged(nameof(ShowManagedWorkspace));
 
     partial void OnSelectedCredentialProfileIdChanged(Guid? value)
     {
@@ -267,7 +262,6 @@ public sealed partial class LaunchProfilesViewModel : ObservableObject, IDisposa
         SelectedRuntimeKindIndex = 0;
         SelectedCredentialProfileId = null;
         Model = string.Empty;
-        ShareChatsWithMainCodex = false;
         UseManagedWorkspace = false;
         UseMultipleProviders = false;
         WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -301,7 +295,6 @@ public sealed partial class LaunchProfilesViewModel : ObservableObject, IDisposa
         SelectedRuntimeKindIndex = profile.RuntimeKind == CodexLaunchRuntimeKind.Desktop ? 1 : 0;
         SelectedCredentialProfileId = profile.CredentialProfileId;
         Model = profile.Model ?? string.Empty;
-        ShareChatsWithMainCodex = profile.ShareChatsWithMainCodex;
         UseManagedWorkspace = profile.UseManagedWorkspace;
         UseMultipleProviders = profile.UseMultipleProviders;
         WorkingDirectory = profile.WorkingDirectory;
@@ -369,7 +362,9 @@ public sealed partial class LaunchProfilesViewModel : ObservableObject, IDisposa
             : CodexLaunchRuntimeKind.Cli;
         saved.CredentialProfileId = selectedCredentialProfileId;
         saved.Model = exactModel;
-        saved.ShareChatsWithMainCodex = ShareChatsWithMainCodex;
+        // Keep the legacy field only for migration; never create a new live
+        // multi-writer launch against the primary Codex storage.
+        saved.ShareChatsWithMainCodex = existing?.ShareChatsWithMainCodex == true;
         saved.UseManagedWorkspace = ShowManagedWorkspace && UseManagedWorkspace;
         saved.UseMultipleProviders = saved.UseManagedWorkspace && UseMultipleProviders;
         saved.WorkingDirectory = WorkingDirectory?.Trim() ?? string.Empty;
@@ -423,6 +418,12 @@ public sealed partial class LaunchProfilesViewModel : ObservableObject, IDisposa
 
         try
         {
+            if (item.Profile.ShareChatsWithMainCodex)
+            {
+                _notifications.ShowError(Loc.LaunchProfileStartFailedTitle, Loc.LaunchProfileShareChatsDisabled);
+                return;
+            }
+
             await _launchService.LaunchAsync(item.Profile);
             _notifications.ShowSuccess("Codex launched", $"Started '{item.Name}' ({item.RuntimeLabel}) in its isolated profile.");
         }

@@ -6,9 +6,8 @@ public static class ApiProviderLegacyModelDefaults
 {
     private static readonly CodexModelOverrides DefaultSettings = new();
 
-    /// <summary>Only connection-wide defaults and the old inventory projections can be imported without changing scope.</summary>
-    public static bool CanImport(ApiProviderProfile profile) => profile.ModelInventory?.Models.All(item =>
-        item.UserOverrides is null || Equivalent(item.UserOverrides, profile.ModelOverrides)) != false;
+    public static bool IsInventoryProjection(ApiProviderProfile profile, ApiProviderModelItem item) =>
+        item.UserOverrides is { } value && Equivalent(value, profile.ModelOverrides);
 
     private static bool Equivalent(CodexModelOverrides first, CodexModelOverrides? second) =>
         second is not null && first.ContextWindowTokens == second.ContextWindowTokens &&

@@ -45,6 +45,11 @@ public sealed record SwitchExecutionOptions(
     bool ReopenDesktopAfterSwitch = true,
     IProgress<string>? Progress = null)
 {
+    public bool PrimaryRestartConfirmed { get; init; }
+
+    /// <summary>Explicit CCC card consent to quit and reopen a verified idle Managed main window.</summary>
+    public bool ManagedRestartConfirmed { get; init; }
+
     public static SwitchExecutionOptions From(AppSettings s) => new(
         s.CloseReopenMode,
         TimeSpan.FromSeconds(s.GracefulCloseTimeoutSeconds),
@@ -101,7 +106,7 @@ public sealed class SwitchService
     {
         var running = mode == CloseReopenMode.DoNothing
             ? []
-            : _processes.FindRunningCodexProcesses();
+            : PrimaryCodexProcessSelector.Capture(_processes);
 
         var toClose = running.Where(p => p.IsClosable).ToList();
         var toReopen = running.Where(p => p.IsReopenable).ToList();
@@ -110,10 +115,17 @@ public sealed class SwitchService
     }
 
     /// <summary>Executes the switch using the registry's current account snapshot.</summary>
-    public async Task<SwitchResult> SwitchAsync(
+    public Task<SwitchResult> SwitchAsync(
         Guid targetProfileId,
         SwitchExecutionOptions options,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        SwitchWithRoutingAsync(targetProfileId, options, null, cancellationToken);
+
+    internal async Task<SwitchResult> SwitchWithRoutingAsync(
+        Guid targetProfileId,
+        SwitchExecutionOptions options,
+        Action? prepareRouting,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(options);
 
@@ -155,28 +167,37 @@ public sealed class SwitchService
                     "Não foi possível ler a credencial do perfil de destino. Nada foi alterado.");
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             var closeApps = options.CloseReopenMode == CloseReopenMode.Automatic;
             IReadOnlyList<CodexProcessInfo> captured = [];
             IReadOnlyList<CodexProcessInfo> closed = [];
 
-            // (2 do fluxo) Capturar processos ANTES de matar (ponto 23) e (3) encerrar.
             if (closeApps)
             {
-                captured = _processes.FindRunningCodexProcesses().Where(p => p.IsClosable).ToList();
-                closed = await _processes
-                    .CloseGracefullyThenKillAsync(captured, options.GracefulCloseTimeout, cancellationToken)
+                try { captured = PrimaryCodexProcessSelector.Capture(_processes); }
+                catch (InvalidOperationException exception) { return Fail(ErrorCategory.ProcessRemnant, exception.Message); }
+                var close = await PrimaryCodexProcessSelector.CloseForSwitchAsync(_processes, captured, options, cancellationToken)
                     .ConfigureAwait(false);
+                closed = close.Closed;
 
-                // (4) Verificação anti-corrida: se sobrou CLI viva, abortar SEM tocar no slot e reabrir.
-                if (_processes.AnyCodexCliRunning())
+                if (close.Refusal is { } reason)
                 {
-                    ReopenDesktop(captured, out _);
-                    _audit.Record("switch", "aborted", "processo codex remanescente");
+                    _audit.Record("switch", "aborted", reason);
                     return new SwitchResult(SwitchOutcome.AbortedProcessRemnant,
-                        "A troca foi abortada: ainda há um processo do Codex em execução. Nada foi alterado.",
-                        ErrorInfo.Create(ErrorCategory.ProcessRemnant, "Processo remanescente", _clock.UtcNow),
+                        reason, ErrorInfo.Create(ErrorCategory.ProcessRemnant, reason, _clock.UtcNow),
                         closed);
                 }
+
+                captured = closed;
+            }
+
+            // An enclosing route transaction restores its own snapshot before reopening Desktop.
+            var reopenOnFailure = prepareRouting is null || options.ReopenDesktopAfterSwitch;
+            try { prepareRouting?.Invoke(); }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                return new SwitchResult(SwitchOutcome.Failed, "Could not prepare ChatGPT routing.",
+                    ErrorInfo.Create(Categorize(exception), "Could not prepare ChatGPT routing.", _clock.UtcNow), closed);
             }
 
             // Ler o slot ativo atual (pós-encerramento) — base do write-back, do backup e do rollback.
@@ -225,7 +246,7 @@ public sealed class SwitchService
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecretDecryptionException)
             {
                 // (rollback) Restaurar o slot ativo e reabrir na conta original.
-                return Rollback(from, to, originalActiveBytes, captured, sourceCredentialFingerprint,
+                return Rollback(from, to, originalActiveBytes, captured, reopenOnFailure, sourceCredentialFingerprint,
                     sourceLastRefreshedAt, sourceCredentialWrittenBack, ex);
             }
 
@@ -262,7 +283,7 @@ public sealed class SwitchService
             }
             catch (Exception ex)
             {
-                return Rollback(from, to, originalActiveBytes, captured, sourceCredentialFingerprint,
+                return Rollback(from, to, originalActiveBytes, captured, reopenOnFailure, sourceCredentialFingerprint,
                     sourceLastRefreshedAt, sourceCredentialWrittenBack, ex);
             }
 
@@ -293,6 +314,7 @@ public sealed class SwitchService
         ProfileMetadata to,
         byte[]? originalActiveBytes,
         IReadOnlyList<CodexProcessInfo> captured,
+        bool reopen,
         string? sourceCredentialFingerprint,
         DateTimeOffset? sourceLastRefreshedAt,
         bool sourceCredentialWrittenBack,
@@ -338,12 +360,13 @@ public sealed class SwitchService
         }
 
         var reopenFailures = new List<CodexProcessInfo>();
-        ReopenDesktop(captured, out reopenFailures);
+        if (reopen) ReopenDesktop(captured, out reopenFailures);
 
         _audit.Record("switch", "rolled-back", cause.GetType().Name);
         return new SwitchResult(SwitchOutcome.RolledBack,
             "A troca falhou. A conta original foi restaurada e os apps reabertos. Nenhuma credencial foi perdida.",
             ErrorInfo.Create(Categorize(cause), "Falha ao gravar o novo slot ativo.", _clock.UtcNow),
+            ClosedProcesses: captured,
             ReopenFailures: reopenFailures.Count > 0 ? reopenFailures : null);
     }
 

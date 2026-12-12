@@ -876,13 +876,17 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
         var ultraWireEffort = new TextBox { Header = _loc.ModelReasoningUltraWireEffort, MaxLength = 48 };
         var effortNotice = new TextBlock { TextWrapping = TextWrapping.Wrap };
         var saveEfforts = new Button { Content = _loc.ModelReasoningApply };
+        var resetEfforts = new Button { Content = _loc.ModelReasoningReset };
+        var effortActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        effortActions.Children.Add(saveEfforts);
+        effortActions.Children.Add(resetEfforts);
         var reasoningEditor = new StackPanel { Spacing = 6, Visibility = Visibility.Collapsed };
         reasoningEditor.Children.Add(reasoningTitle);
         reasoningEditor.Children.Add(effortList);
         reasoningEditor.Children.Add(effortDefault);
         reasoningEditor.Children.Add(ultraWireEffort);
         reasoningEditor.Children.Add(effortNotice);
-        reasoningEditor.Children.Add(saveEfforts);
+        reasoningEditor.Children.Add(effortActions);
         string? reasoningEditorSlug = null;
 
         void EditReasoning(string slug)
@@ -895,11 +899,23 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
             effortList.Text = choice is null ? string.Empty : string.Join(", ", choice.SupportedEfforts);
             effortDefault.Text = choice?.DefaultEffort ?? string.Empty;
             ultraWireEffort.Text = entry.NativeUltraReasoning?.WireEffort ?? string.Empty;
-            effortNotice.Text = choice?.Evidence.Source ?? _loc.ModelReasoningUnknown;
+            effortNotice.Text = entry.UserReasoning is null
+                ? choice?.Evidence.Source ?? _loc.ModelReasoningUnknown : _loc.ModelReasoningUser;
+            resetEfforts.IsEnabled = entry.UserReasoning is not null || entry.NativeUltraReasoning is not null;
             reasoningEditor.Visibility = Visibility.Visible;
             reasoningEditor.StartBringIntoView();
             effortList.Focus(FocusState.Programmatic);
         }
+
+        resetEfforts.Click += (_, _) =>
+        {
+            var entry = workingInventory.Models.FirstOrDefault(model => model.Slug == reasoningEditorSlug);
+            if (entry is null) return;
+            entry.UserReasoning = null;
+            entry.NativeUltraReasoning = null;
+            reasoningEditor.Visibility = Visibility.Collapsed;
+            RenderInventory();
+        };
 
         saveEfforts.Click += (_, _) =>
         {
@@ -1442,8 +1458,6 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
         panel.Children.Add(compatibilityInfoBar);
         panel.Children.Add(inventoryExpander);
 
-        var modelDefaultsInToml = ApiProviderLegacyModelDefaults.CanImport(profile);
-        if (modelDefaultsInToml)
         {
             var openConfig = new Button { Content = _loc.ProfileOpenConfig, HorizontalAlignment = HorizontalAlignment.Left };
             openConfig.Click += (_, _) =>
@@ -1451,7 +1465,7 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
                 try
                 {
                     var files = _paths.GetCodexProfileFiles(profile.Id, api: true);
-                    files.EnsureConfiguration();
+                    files.EnsureConfiguration(profile.StableCodexProviderId);
                     CodexProfileFiles.ValidateLocalPath(files.ConfigurationPath);
                     using var editorProcess = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(files.ConfigurationPath)
                     {
@@ -1467,10 +1481,10 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
             };
             panel.Children.Add(openConfig);
         }
-        advancedSettings = new ApiProviderAdvancedSettingsControlGroup(modelDefaultsInToml ? null : profile.ModelOverrides,
+        advancedSettings = new ApiProviderAdvancedSettingsControlGroup(null,
             profile.TransportOverrides, _loc, _metadataResolver);
         RenderInventory();
-        advancedSettings.AttachTo(panel, editModelDefaults: !modelDefaultsInToml);
+        advancedSettings.AttachTo(panel, editModelDefaults: false);
         advancedSettings.UpdateModelContextHint(GetSelectedModelString());
 
         var editor = new ProviderEditorDialog(
@@ -1599,7 +1613,7 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
                 return false;
             }
 
-            extractedModel = modelDefaultsInToml ? profile.ModelOverrides : m;
+            extractedModel = profile.ModelOverrides;
             extractedTransport = t;
 
             // If a new key was entered in the passwordBox, rotate it
@@ -1954,21 +1968,21 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
         var panel = new StackPanel { Spacing = 8, Width = 380 };
         panel.Children.Add(new TextBlock
         {
-            Text = $"Switch active Codex routing to {providerName}?",
+            Text = _loc.ConfirmSwitchTitle(providerName),
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             TextWrapping = TextWrapping.Wrap,
         });
 
         panel.Children.Add(new TextBlock
         {
-            Text = $"Model: {model}\nRoute: {route}",
+            Text = _loc.ApiSwitchDetails(model, route),
             Opacity = 0.85,
             TextWrapping = TextWrapping.Wrap,
         });
 
         panel.Children.Add(new TextBlock
         {
-            Text = _loc.IdeNote,
+            Text = _loc.ApiSwitchPrimaryRestartNotice,
             Opacity = 0.7,
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
@@ -2104,6 +2118,10 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
             if (!ReasoningEquivalent(localModel.UserReasoning, baselineModel.UserReasoning))
             {
                 latestModel.UserReasoning = localModel.UserReasoning;
+            }
+            if (localModel.NativeUltraReasoning != baselineModel.NativeUltraReasoning)
+            {
+                latestModel.NativeUltraReasoning = localModel.NativeUltraReasoning;
             }
         }
 
@@ -2414,10 +2432,6 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
             expanderPanel.Children.Add(ReasoningSummaryCombo);
             expanderPanel.Children.Add(VerbosityCombo);
             expanderPanel.Children.Add(ToolOutputLimitBox);
-            expanderPanel.Children.Add(RequestRetriesBox);
-            expanderPanel.Children.Add(StreamRetriesBox);
-            expanderPanel.Children.Add(StreamTimeoutBox);
-            expanderPanel.Children.Add(WsTimeoutBox);
             expanderPanel.Children.Add(WebSocketsCheck);
             expanderPanel.Children.Add(StandaloneWebSearchCheck);
             expanderPanel.Children.Add(HeadersBox);

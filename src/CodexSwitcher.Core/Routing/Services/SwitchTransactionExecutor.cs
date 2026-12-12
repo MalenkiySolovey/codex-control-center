@@ -38,6 +38,8 @@ public sealed class SwitchTransactionExecutor : ISwitchTransactionExecutor
     private readonly ICodexModelCatalogService? _modelCatalogService;
     private readonly ICodexRuntimeModelCatalogVerifier? _runtimeModelCatalogVerifier;
     private readonly bool? _allowGlobalProcessControlOverride;
+    private readonly IApiProfileRoutingProjection? _profileRoutingProjection;
+    private readonly Func<ActiveTarget, bool, CancellationToken, ValueTask<IMainDesktopSwitchTransition>>? _acquireMainDesktopTransition;
 
     // Kept as a concrete overload for binary compatibility with already
     // compiled presentation/plugin assemblies from preview.18. New callers
@@ -82,7 +84,9 @@ public sealed class SwitchTransactionExecutor : ISwitchTransactionExecutor
         Func<ISwitchCompensationCoordinator>? coordinatorFactory = null,
         ICodexModelCatalogService? modelCatalogService = null,
         ICodexRuntimeModelCatalogVerifier? runtimeModelCatalogVerifier = null,
-        bool? allowGlobalProcessControlOverride = null)
+        bool? allowGlobalProcessControlOverride = null,
+        IApiProfileRoutingProjection? profileRoutingProjection = null,
+        Func<ActiveTarget, bool, CancellationToken, ValueTask<IMainDesktopSwitchTransition>>? acquireMainDesktopTransition = null)
     {
         _chatGptSwitchService = chatGptSwitchService ?? throw new ArgumentNullException(nameof(chatGptSwitchService));
         _routingConfig = routingConfig ?? throw new ArgumentNullException(nameof(routingConfig));
@@ -96,6 +100,8 @@ public sealed class SwitchTransactionExecutor : ISwitchTransactionExecutor
         _modelCatalogService = modelCatalogService;
         _runtimeModelCatalogVerifier = runtimeModelCatalogVerifier;
         _allowGlobalProcessControlOverride = allowGlobalProcessControlOverride;
+        _profileRoutingProjection = profileRoutingProjection;
+        _acquireMainDesktopTransition = acquireMainDesktopTransition;
     }
 
     private ISwitchCompensationCoordinator CreateCompensationCoordinator() =>
@@ -130,21 +136,108 @@ public sealed class SwitchTransactionExecutor : ISwitchTransactionExecutor
     {
         ArgumentNullException.ThrowIfNull(plan);
 
-        return plan switch
+        var primaryTarget = plan switch
         {
-            InvalidSwitchPlan invalidPlan => ExecuteInvalidPlan(invalidPlan),
-            ChatGptNoOpSwitchPlan noOpPlan => ExecuteChatGptNoOp(noOpPlan),
-            ApiProviderModelSelectionPlan selectionPlan => await ExecuteApiProviderModelSelectionAsync(selectionPlan, cancellationToken).ConfigureAwait(false),
-            ApiRouteSwitchPlan routePlan => ExecuteApiRouteSwitch(routePlan),
-            ApiProviderSwitchPlan apiPlan => await ExecuteApiProviderSwitchAsync(apiPlan, cancellationToken).ConfigureAwait(false),
-            ChatGptAccountSwitchPlan accountPlan => await ExecuteChatGptAccountSwitchAsync(accountPlan, cancellationToken).ConfigureAwait(false),
-            ChatGptReturnRoutingSwitchPlan returnPlan => await ExecuteChatGptReturnRoutingAsync(returnPlan, cancellationToken).ConfigureAwait(false),
-            _ => throw new InvalidOperationException($"Unsupported switch plan type '{plan.GetType().Name}'.")
+            ApiProviderSwitchPlan p => (ActiveTarget)new ActiveTarget.Api(p.TargetProfile),
+            ApiProviderModelSelectionPlan { IsActiveTarget: true, IsNoOp: false, ActiveSwitchPlan: not null } p => new ActiveTarget.Api(p.Profile),
+            ApiRouteSwitchPlan { IsCurrentlyActiveInToml: true } p => new ActiveTarget.Api(p.Profile),
+            ChatGptAccountSwitchPlan p => new ActiveTarget.ChatGpt(p.TargetProfile.Id, p.TargetProfile.AccountEmail),
+            ChatGptReturnRoutingSwitchPlan p => new ActiveTarget.ChatGpt(p.ActiveProfile?.Id, p.ActiveProfile?.AccountEmail),
+            _ => null,
         };
+        // Route toggles and nested model-selection plans cannot authorize a Managed restart.
+        var restartOptions = plan switch
+        {
+            ApiProviderSwitchPlan api => api.Options,
+            ChatGptAccountSwitchPlan account => account.Options,
+            ChatGptReturnRoutingSwitchPlan routing => routing.Options,
+            _ => null,
+        };
+        var confirmed = restartOptions is { ManagedRestartConfirmed: true, ReopenDesktopAfterSwitch: true };
+        IMainDesktopSwitchTransition? transition = null;
+        if (primaryTarget is not null && _acquireMainDesktopTransition is not null && AllowsGlobalProcessControl())
+        {
+            try { transition = await _acquireMainDesktopTransition(primaryTarget, confirmed, cancellationToken).ConfigureAwait(false); }
+            catch (MainDesktopSwitchRefusedException error)
+            {
+                return ProcessSelectionFailure(primaryTarget, error.Message);
+            }
+            catch (Exception error) when (error is InvalidOperationException or IOException or UnauthorizedAccessException or
+                NotSupportedException or System.ComponentModel.Win32Exception)
+            {
+                return ProcessSelectionFailure(primaryTarget,
+                    "The main Codex is open or its state is not verified. Finish active work and quit the main Codex normally before changing the connection.");
+            }
+        }
+        using var heldTransition = transition;
+
+        var processControlGuarded = transition is not null;
+        var stoppedManaged = transition?.StoppedManagedDesktop == true;
+        TargetSwitchResult result;
+        try
+        {
+            // Never fall back to the legacy closer if an external process races the guard.
+            if (processControlGuarded && _processes.FindRunningCodexProcesses().Count != 0)
+                return ProcessSelectionFailure(primaryTarget!, ClosedManagedNotice(
+                    "Another Codex process is still running. The connection was not changed.", stoppedManaged));
+            cancellationToken.ThrowIfCancellationRequested();
+            result = plan switch
+            {
+                InvalidSwitchPlan invalidPlan => ExecuteInvalidPlan(invalidPlan),
+                ChatGptNoOpSwitchPlan noOpPlan => ExecuteChatGptNoOp(noOpPlan),
+                ApiProviderModelSelectionPlan selectionPlan => await ExecuteApiProviderModelSelectionAsync(selectionPlan, processControlGuarded, cancellationToken).ConfigureAwait(false),
+                ApiRouteSwitchPlan routePlan => ExecuteApiRouteSwitch(routePlan),
+                ApiProviderSwitchPlan apiPlan => await ExecuteApiProviderSwitchAsync(apiPlan, cancellationToken, processControlGuarded: processControlGuarded).ConfigureAwait(false),
+                ChatGptAccountSwitchPlan accountPlan => await ExecuteChatGptAccountSwitchAsync(accountPlan, processControlGuarded, cancellationToken).ConfigureAwait(false),
+                ChatGptReturnRoutingSwitchPlan returnPlan => await ExecuteChatGptReturnRoutingAsync(returnPlan, processControlGuarded, cancellationToken).ConfigureAwait(false),
+                _ => throw new InvalidOperationException($"Unsupported switch plan type '{plan.GetType().Name}'.")
+            };
+        }
+        catch (OperationCanceledException) when (stoppedManaged && cancellationToken.IsCancellationRequested)
+        {
+            return ProcessSelectionFailure(primaryTarget!, ClosedManagedNotice(
+                "The switch was cancelled. Verify the active connection before reopening Codex.", stoppedManaged));
+        }
+        catch (Exception) when (stoppedManaged)
+        {
+            return ProcessSelectionFailure(primaryTarget!, ClosedManagedNotice(
+                "The connection switch could not be verified. Check the active connection before reopening Codex.", stoppedManaged));
+        }
+
+        if (!stoppedManaged) return result;
+        // A compensation outcome is not proof that authorization, config and route
+        // were all restored. Leave the window closed on any unverified outcome.
+        if (result.Outcome is not (TargetSwitchOutcome.Success or TargetSwitchOutcome.SuccessWithReopenWarning))
+        {
+            var reason = result.Outcome == TargetSwitchOutcome.RolledBack
+                ? "The switch failed and recovery was attempted. Verify the active connection before opening Codex."
+                : result.Message;
+            return result with { Message = ClosedManagedNotice(reason, stoppedManaged) };
+        }
+
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await transition!.ReopenManagedAsync(cancellationToken).ConfigureAwait(false);
+            return result;
+        }
+        catch (Exception)
+        {
+            return result with
+            {
+                Outcome = TargetSwitchOutcome.SuccessWithReopenWarning,
+                Message = "The connection was switched, but reopening the Managed Codex window could not be confirmed. Check its state before using the Managed shortcut. No Native window was started.",
+            };
+        }
     }
+
+    private static string ClosedManagedNotice(string reason, bool stoppedManaged) => stoppedManaged
+        ? $"{reason} The Managed Codex window was closed and was not reopened."
+        : reason;
 
     private async Task<TargetSwitchResult> ExecuteApiProviderModelSelectionAsync(
         ApiProviderModelSelectionPlan plan,
+        bool processControlGuarded,
         CancellationToken cancellationToken)
     {
         var profile = plan.Profile;
@@ -228,7 +321,7 @@ public sealed class SwitchTransactionExecutor : ISwitchTransactionExecutor
         {
             activeResult = await ExecuteApiProviderSwitchAsync(
                 plan.ActiveSwitchPlan with { TargetProfile = profile },
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken, requireRequestedModel: true, processControlGuarded: processControlGuarded).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -249,6 +342,8 @@ public sealed class SwitchTransactionExecutor : ISwitchTransactionExecutor
         }
 
         profile.SetSelectedModel(plan.PreviousSelectedModel);
+        if (activeResult.Outcome == TargetSwitchOutcome.AbortedProcessRemnant)
+            return activeResult with { ModelSelectionWasActiveTarget = true };
         try
         {
             _apiProviderStore.Save(profile);
@@ -307,7 +402,9 @@ public sealed class SwitchTransactionExecutor : ISwitchTransactionExecutor
 
     private async Task<TargetSwitchResult> ExecuteApiProviderSwitchAsync(
         ApiProviderSwitchPlan apiPlan,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool requireRequestedModel = false,
+        bool processControlGuarded = false)
     {
         var targetProfile = apiPlan.TargetProfile;
         var options = apiPlan.Options;
@@ -362,11 +459,6 @@ public sealed class SwitchTransactionExecutor : ISwitchTransactionExecutor
             ? _fs.ReadAllBytes(_paths.ConfigTomlPath)
             : null;
 
-        if (configOriginalBytes is not null)
-        {
-            compensator.RegisterConfigBackup(configOriginalBytes);
-        }
-
         // 2. Assert auth.json pre-switch hash
         byte[]? authPreBytes = _fs.FileExists(_paths.ActiveAuthPath)
             ? _fs.ReadAllBytes(_paths.ActiveAuthPath)
@@ -375,6 +467,24 @@ public sealed class SwitchTransactionExecutor : ISwitchTransactionExecutor
 
         try
         {
+            // Catalog generation can write a profile file already in use. Establish the
+            // close boundary before any generation, including startup-only catalog changes.
+            if (!processControlGuarded && AllowsGlobalProcessControl())
+            {
+                try { captured = PrimaryCodexProcessSelector.Capture(_processes); }
+                catch (InvalidOperationException exception)
+                {
+                    return ProcessSelectionFailure(new ActiveTarget.Api(targetProfile), exception.Message);
+                }
+
+                var close = await PrimaryCodexProcessSelector.CloseForSwitchAsync(
+                    _processes, captured, options, cancellationToken).ConfigureAwait(false);
+                if (close.Refusal is { } reason)
+                    return ProcessSelectionFailure(new ActiveTarget.Api(targetProfile), reason, close.Closed);
+                captured = closed = close.Closed;
+                compensator.RegisterCapturedProcesses(closed);
+            }
+
             var transport = targetProfile.TransportOverrides;
             var toolPolicy = apiPlan.ToolPolicy ?? EffectiveToolPolicy.Resolve(
                 transport?.ResponsesPolicy ?? ResponsesCompatibilityPolicy.Auto,
@@ -388,8 +498,8 @@ public sealed class SwitchTransactionExecutor : ISwitchTransactionExecutor
                 modelCatalogJson = _modelCatalogService?.EnsureProfileModelCatalog(
                     targetProfile,
                     model,
-                    targetProfile.ModelOverrides?.ContextWindowTokens,
-                    targetProfile.ModelOverrides,
+                    _profileRoutingProjection is null ? targetProfile.ModelOverrides?.ContextWindowTokens : null,
+                    _profileRoutingProjection is null ? targetProfile.ModelOverrides : null,
                     toolPolicy);
 
                 if (string.IsNullOrWhiteSpace(modelCatalogJson))
@@ -401,11 +511,15 @@ public sealed class SwitchTransactionExecutor : ISwitchTransactionExecutor
             {
                 trace.PostconditionFailureReason = $"Model catalog generation failed: {catEx.Message}";
                 _audit.Record("switch-target", "failed", $"catalog error: {catEx.Message}");
+                var catalogFailureReopens = new List<CodexProcessInfo>();
+                if (options.ReopenDesktopAfterSwitch && closed.Count > 0)
+                    compensator.ReopenDesktop(closed, out catalogFailureReopens);
                 return new TargetSwitchResult(
                     TargetSwitchOutcome.Failed,
                     $"Failed to generate model catalog for {model}: {catEx.Message}",
                     new ActiveTarget.Api(targetProfile),
                     ErrorInfo.Create(ErrorCategory.Unknown, catEx.Message, _clock.UtcNow),
+                    closed, catalogFailureReopens,
                     DiagnosticTrace: trace);
             }
 
@@ -413,36 +527,10 @@ public sealed class SwitchTransactionExecutor : ISwitchTransactionExecutor
             var newCatalogHash = GetFileSha256(modelCatalogJson);
             var catalogChanged = !string.Equals(oldCatalogHash, newCatalogHash, StringComparison.OrdinalIgnoreCase) ||
                 (!string.IsNullOrWhiteSpace(currentRouting.ModelCatalogJson) != !string.IsNullOrWhiteSpace(modelCatalogJson));
-            var closeApps = options.CloseReopenMode == CloseReopenMode.Automatic || catalogChanged;
+            var closeApps = options.CloseReopenMode == CloseReopenMode.Automatic || catalogChanged || closed.Count > 0;
 
             trace.CatalogChanged = catalogChanged;
             trace.RuntimeRestartRequired = closeApps;
-
-            // Process discovery is global to the Windows session; it cannot tell which CODEX_HOME
-            // a running process uses. Only close those processes when this transaction targets the
-            // user's default .codex home. For an isolated/custom home, the runtime verifier below
-            // validates that home without touching unrelated Codex applications.
-            if (closeApps && AllowsGlobalProcessControl())
-            {
-                options.Progress?.Report("Restarting Codex...");
-                captured = _processes.FindRunningCodexProcesses().Where(p => p.IsClosable).ToList();
-                closed = await _processes.CloseGracefullyThenKillAsync(captured, options.GracefulCloseTimeout, cancellationToken).ConfigureAwait(false);
-                compensator.RegisterCapturedProcesses(captured);
-
-                if (_processes.AnyCodexCliRunning())
-                {
-                    compensator.ReopenDesktop(captured, out _);
-                    _audit.Record("api-switch", "aborted", "process remnant");
-                    trace.PostconditionFailureReason = "Codex CLI process is still running.";
-                    return new TargetSwitchResult(
-                        TargetSwitchOutcome.AbortedProcessRemnant,
-                        "Switch aborted: Codex CLI process is still running. No changes made.",
-                        new ActiveTarget.Api(targetProfile),
-                        ErrorInfo.Create(ErrorCategory.ProcessRemnant, "Process remnant", _clock.UtcNow),
-                        closed,
-                        DiagnosticTrace: trace);
-                }
-            }
 
             // Standalone search requires explicit route qualification AND provider opt-in
             bool? effectiveStandaloneSearch = (toolPolicy.AllowStandaloneWebSearch && transport?.SupportsStandaloneWebSearch == true) ? true : null;
@@ -466,7 +554,33 @@ public sealed class SwitchTransactionExecutor : ISwitchTransactionExecutor
                 transport?.EnvHttpHeaders,
                 new CodexConfigToolOptions(toolPolicy.AllowHostedWebSearch, toolPolicy.AllowMultiAgent));
 
-            _routingConfig.ApplyManagedRouting(_paths.ConfigTomlPath, providerBlock, model, targetProfile.ModelOverrides, modelCatalogJson);
+            var overrides = targetProfile.ModelOverrides;
+            if (_profileRoutingProjection is not null)
+            {
+                try
+                {
+                    var projection = _profileRoutingProjection.Prepare(targetProfile, model, modelCatalogJson, providerBlock);
+                    if (requireRequestedModel && !string.Equals(model, projection.Model, StringComparison.Ordinal))
+                        throw new InvalidDataException("The active model is pinned in the profile's config.toml. Change it there before selecting another model.");
+                    (model, overrides, providerBlock) = projection;
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException)
+                {
+                    trace.PostconditionFailureReason = "The API profile configuration could not be applied.";
+                    var failures = new List<CodexProcessInfo>();
+                    if (options.ReopenDesktopAfterSwitch && closed.Count > 0)
+                        compensator.ReopenDesktop(closed, out failures);
+                    return new TargetSwitchResult(TargetSwitchOutcome.Failed, error is InvalidDataException
+                        ? error.Message : "The API profile configuration changed or could not be read. Review its config.toml and try again.",
+                        new ActiveTarget.Api(targetProfile), ClosedProcesses: closed, ReopenFailures: failures, DiagnosticTrace: trace);
+                }
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            _routingConfig.ApplyManagedRouting(_paths.ConfigTomlPath, providerBlock, model, overrides, modelCatalogJson,
+                expectedFingerprint: currentRouting.Fingerprint);
+            if (configOriginalBytes is not null)
+                compensator.RegisterConfigBackup(configOriginalBytes);
             try
             {
                 var validProviderIds = new HashSet<string>(_apiProviderStore.GetAll().Select(p => p.StableCodexProviderId), StringComparer.OrdinalIgnoreCase);
@@ -606,6 +720,16 @@ public sealed class SwitchTransactionExecutor : ISwitchTransactionExecutor
                 activeTarget, null, closed,
                 DiagnosticTrace: trace);
         }
+        catch (ConcurrentModificationException) when (!trace.ConfigChanged)
+        {
+            const string reason = "The active config.toml changed during the switch. The edit was kept; try again.";
+            trace.PostconditionFailureReason = reason;
+            var failures = new List<CodexProcessInfo>();
+            if (options.ReopenDesktopAfterSwitch && closed.Count > 0)
+                compensator.ReopenDesktop(closed, out failures);
+            return new TargetSwitchResult(TargetSwitchOutcome.Failed, reason, new ActiveTarget.Api(targetProfile),
+                ClosedProcesses: closed, ReopenFailures: failures, DiagnosticTrace: trace);
+        }
         catch (Exception ex)
         {
             trace.PostconditionFailureReason = ex.Message;
@@ -622,60 +746,43 @@ public sealed class SwitchTransactionExecutor : ISwitchTransactionExecutor
 
     private async Task<TargetSwitchResult> ExecuteChatGptAccountSwitchAsync(
         ChatGptAccountSwitchPlan accountPlan,
+        bool processControlGuarded,
         CancellationToken cancellationToken)
     {
         var targetProfile = accountPlan.TargetProfile;
         var options = accountPlan.Options;
-        var isApiRoutingActive = accountPlan.IsApiRoutingActive;
-
+        var target = new ActiveTarget.ChatGpt(targetProfile.Id, targetProfile.AccountEmail);
         var compensator = CreateCompensationCoordinator();
-        byte[]? configOriginalBytes = _fs.FileExists(_paths.ConfigTomlPath)
-            ? _fs.ReadAllBytes(_paths.ConfigTomlPath)
-            : null;
-
-        if (configOriginalBytes is not null && isApiRoutingActive)
+        byte[]? configOriginalBytes = null;
+        void PrepareRouting()
         {
-            compensator.RegisterConfigBackup(configOriginalBytes);
+            if (!accountPlan.IsApiRoutingActive) return;
+            configOriginalBytes = _fs.ReadAllBytes(_paths.ConfigTomlPath);
+            _routingConfig.ReturnToOpenAi(_paths.ConfigTomlPath);
         }
 
-        var initialRouting = _routingConfig.ReadRoutingState(_paths.ConfigTomlPath);
-        var catalogChanged = isApiRoutingActive && !string.IsNullOrWhiteSpace(initialRouting.ModelCatalogJson);
-
-        // If API provider routing was active, reset config.toml to openai BEFORE SwitchService switches credentials
-        // so that when SwitchService relaunches desktop apps, config.toml already points to openai.
-        if (isApiRoutingActive)
+        var switchOptions = options with
         {
-            try
-            {
-                _routingConfig.ReturnToOpenAi(_paths.ConfigTomlPath);
-            }
-            catch (Exception ex)
-            {
-                return new TargetSwitchResult(
-                    TargetSwitchOutcome.Failed,
-                    $"Failed to reset model_provider to openai: {ex.Message}",
-                    new ActiveTarget.ChatGpt(targetProfile.Id, targetProfile.AccountEmail),
-                    ErrorInfo.Create(ErrorCategory.Unknown, ex.Message, _clock.UtcNow));
-            }
-        }
-
-        // Execute the full ChatGPT account switch transaction using SwitchService
-        var switchOptions = (options.CloseReopenMode != CloseReopenMode.Automatic && catalogChanged)
-            ? options with { CloseReopenMode = CloseReopenMode.Automatic }
-            : options;
-
-        var chatGptResult = await _chatGptSwitchService.SwitchAsync(
+            CloseReopenMode = !processControlGuarded && AllowsGlobalProcessControl() ? CloseReopenMode.Automatic : CloseReopenMode.DoNothing,
+            ReopenDesktopAfterSwitch = false,
+        };
+        var chatGptResult = await _chatGptSwitchService.SwitchWithRoutingAsync(
             targetProfile.Id,
             switchOptions,
+            PrepareRouting,
             cancellationToken).ConfigureAwait(false);
+        var closed = chatGptResult.ClosedProcesses ?? [];
 
         if (chatGptResult.Outcome != SwitchOutcome.Success && chatGptResult.Outcome != SwitchOutcome.SuccessWithReopenWarning)
         {
             // If switch failed or rolled back, restore config.toml if it was previously in API mode
-            if (isApiRoutingActive && configOriginalBytes is not null)
+            if (configOriginalBytes is not null)
             {
                 _routingConfig.RestoreExactBytes(_paths.ConfigTomlPath, configOriginalBytes);
             }
+            var failures = new List<CodexProcessInfo>();
+            if (chatGptResult.Outcome != SwitchOutcome.AbortedProcessRemnant && options.ReopenDesktopAfterSwitch && closed.Count > 0)
+                compensator.ReopenDesktop(closed, out failures);
 
             var targetOutcome = chatGptResult.Outcome switch
             {
@@ -687,10 +794,10 @@ public sealed class SwitchTransactionExecutor : ISwitchTransactionExecutor
             return new TargetSwitchResult(
                 targetOutcome,
                 chatGptResult.Message,
-                new ActiveTarget.ChatGpt(targetProfile.Id, targetProfile.AccountEmail),
+                target,
                 chatGptResult.Error,
-                chatGptResult.ClosedProcesses,
-                chatGptResult.ReopenFailures);
+                closed,
+                failures);
         }
 
         // Guarantee config.toml has model_provider = openai (idempotent, ensures consistency)
@@ -705,30 +812,36 @@ public sealed class SwitchTransactionExecutor : ISwitchTransactionExecutor
             // Non-fatal if config is already openai
         }
 
+        if (processControlGuarded && !IsOpenAiRouting())
+            return new TargetSwitchResult(TargetSwitchOutcome.Failed,
+                "The account changed, but the OpenAI route could not be verified. Check the active connection.", target);
+
         _audit.Record("switch-target", "ok", $"-> ChatGPT {targetProfile.DisplayName}");
+        var reopenFailures = new List<CodexProcessInfo>();
+        if (options.ReopenDesktopAfterSwitch && closed.Count > 0)
+            compensator.ReopenDesktop(closed, out reopenFailures);
 
         return new TargetSwitchResult(
-            chatGptResult.Outcome == SwitchOutcome.SuccessWithReopenWarning
+            reopenFailures.Count > 0
                 ? TargetSwitchOutcome.SuccessWithReopenWarning
                 : TargetSwitchOutcome.Success,
             $"Active inference target switched to ChatGPT account {targetProfile.DisplayName}.",
-            new ActiveTarget.ChatGpt(targetProfile.Id, targetProfile.AccountEmail),
+            target,
             null,
-            chatGptResult.ClosedProcesses,
-            chatGptResult.ReopenFailures);
+            closed,
+            reopenFailures);
     }
 
     private async Task<TargetSwitchResult> ExecuteChatGptReturnRoutingAsync(
         ChatGptReturnRoutingSwitchPlan returnPlan,
+        bool processControlGuarded,
         CancellationToken cancellationToken)
     {
         var targetProfile = returnPlan.ActiveProfile;
         var options = returnPlan.Options;
-        var currentRouting = _routingConfig.ReadRoutingState(_paths.ConfigTomlPath);
-        var catalogChanged = !string.IsNullOrWhiteSpace(currentRouting.ModelCatalogJson);
         // Process discovery is global to the Windows session, so a routing-only
         // return from an isolated/custom CODEX_HOME must never close unrelated Codex apps.
-        var closeApps = (options.CloseReopenMode == CloseReopenMode.Automatic || catalogChanged) && AllowsGlobalProcessControl();
+        var closeApps = !processControlGuarded && AllowsGlobalProcessControl();
 
         var compensator = CreateCompensationCoordinator();
         IReadOnlyList<CodexProcessInfo> captured = [];
@@ -736,21 +849,17 @@ public sealed class SwitchTransactionExecutor : ISwitchTransactionExecutor
 
         if (closeApps)
         {
-            captured = _processes.FindRunningCodexProcesses().Where(p => p.IsClosable).ToList();
-            closed = await _processes.CloseGracefullyThenKillAsync(captured, options.GracefulCloseTimeout, cancellationToken).ConfigureAwait(false);
-            compensator.RegisterCapturedProcesses(captured);
-
-            if (_processes.AnyCodexCliRunning())
+            try { captured = PrimaryCodexProcessSelector.Capture(_processes); }
+            catch (InvalidOperationException exception)
             {
-                compensator.ReopenDesktop(captured, out _);
-                _audit.Record("switch", "aborted", "process remnant");
-                return new TargetSwitchResult(
-                    TargetSwitchOutcome.AbortedProcessRemnant,
-                    "A troca foi abortada: ainda há um processo do Codex em execução. Nada foi alterado.",
-                    new ActiveTarget.ChatGpt(targetProfile?.Id, targetProfile?.AccountEmail),
-                    ErrorInfo.Create(ErrorCategory.ProcessRemnant, "Process remnant", _clock.UtcNow),
-                    closed);
+                return ProcessSelectionFailure(new ActiveTarget.ChatGpt(targetProfile?.Id, targetProfile?.AccountEmail), exception.Message);
             }
+            var close = await PrimaryCodexProcessSelector.CloseForSwitchAsync(
+                _processes, captured, options, cancellationToken).ConfigureAwait(false);
+            if (close.Refusal is { } reason)
+                return ProcessSelectionFailure(new ActiveTarget.ChatGpt(targetProfile?.Id, targetProfile?.AccountEmail), reason, close.Closed);
+            captured = closed = close.Closed;
+            compensator.RegisterCapturedProcesses(closed);
         }
 
         byte[]? configOriginalBytes = _fs.FileExists(_paths.ConfigTomlPath)
@@ -795,6 +904,12 @@ public sealed class SwitchTransactionExecutor : ISwitchTransactionExecutor
             reopenFailures);
     }
 
+    private bool IsOpenAiRouting()
+    {
+        var provider = _routingConfig.ReadRoutingState(_paths.ConfigTomlPath).ModelProvider;
+        return string.IsNullOrWhiteSpace(provider) || string.Equals(provider, "openai", StringComparison.OrdinalIgnoreCase);
+    }
+
     private string? GetFileSha256(string? path)
     {
         if (string.IsNullOrWhiteSpace(path) || !_fs.FileExists(path)) return null;
@@ -807,6 +922,10 @@ public sealed class SwitchTransactionExecutor : ISwitchTransactionExecutor
             return null;
         }
     }
+
+    private TargetSwitchResult ProcessSelectionFailure(ActiveTarget target, string reason, IReadOnlyList<CodexProcessInfo>? closed = null) => new(
+        TargetSwitchOutcome.AbortedProcessRemnant, reason, target,
+        ErrorInfo.Create(ErrorCategory.ProcessRemnant, reason, _clock.UtcNow), closed);
 
     private static RouteCapabilities DeriveRouteCapabilities(ApiProviderProfile targetProfile)
     {

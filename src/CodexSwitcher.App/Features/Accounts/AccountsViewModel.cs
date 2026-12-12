@@ -266,7 +266,7 @@ public sealed partial class AccountsViewModel : ObservableObject, IDisposable
             if (existingMap.TryGetValue(p.Id, out var existing))
             {
                 existing.UpdateState(p, isRoutingActive, now, _settings);
-                existing.IsManagedLaunchInUse = _launchService?.IsChatGptProfileInUse(p.Id) == true;
+                existing.IsManagedLaunchInUse = _launchService?.IsChatGptProfileInUseOutsideMainDesktop(p.Id) == true;
                 existing.HasTotpConfigured = _totp.HasCredential(p.Id);
                 existing.IsCompact = isCompact;
                 targetItems.Add(existing);
@@ -275,7 +275,7 @@ public sealed partial class AccountsViewModel : ObservableObject, IDisposable
             {
                 var usageVm = _usage.GetOrCreateUsageVm(p.Id);
                 var item = new AccountItemViewModel(p, now, _settings, usageVm, isCompact, isRoutingActive);
-                item.IsManagedLaunchInUse = _launchService?.IsChatGptProfileInUse(p.Id) == true;
+                item.IsManagedLaunchInUse = _launchService?.IsChatGptProfileInUseOutsideMainDesktop(p.Id) == true;
                 item.HasTotpConfigured = _totp.HasCredential(p.Id);
                 targetItems.Add(item);
             }
@@ -385,10 +385,10 @@ public sealed partial class AccountsViewModel : ObservableObject, IDisposable
     private async Task SwitchAsync(AccountItemViewModel? item)
     {
         if (item is null) return;
-        if (_launchService?.IsChatGptProfileInUse(item.Id) == true)
+        if (_launchService?.IsChatGptProfileInUseOutsideMainDesktop(item.Id) == true)
         {
             ShowInfo(Loc.ErrorTitle,
-                "Stop the managed Codex session before switching this account. Its refresh token is in use by that isolated session.",
+                Loc.GlobalSwitchSeparateAccountInUse,
                 InfoBarSeverity.Warning);
             return;
         }
@@ -396,11 +396,27 @@ public sealed partial class AccountsViewModel : ObservableObject, IDisposable
 
         _authReconciler.Reconcile();
         var from = _registry.Profiles.FirstOrDefault(p => p.IsActive);
-        var plan = _switch.BuildPlan(from, item.Profile, _settings.CloseReopenMode);
-
-        if (_settings.AlwaysConfirmSwitch && !await _ui.ConfirmSwitchAsync(plan))
+        var restartManaged = _targetSwitchService is not null &&
+            _launchService?.ReadMainDesktopState() == MainCodexDesktopState.Managed;
+        SwitchPlan plan;
+        try
+        {
+            plan = _switch.BuildPlan(from, item.Profile, _settings.CloseReopenMode) with { WillRestartManagedMain = restartManaged };
+        }
+        catch (InvalidOperationException exception)
+        {
+            ShowInfo(Loc.ErrorTitle, exception.Message, InfoBarSeverity.Warning);
             return;
+        }
 
+        var needsConfirmation = restartManaged || _settings.AlwaysConfirmSwitch || _settings.CloseReopenMode == CloseReopenMode.Automatic;
+        if (needsConfirmation && !await _ui.ConfirmSwitchAsync(plan)) return;
+
+        var options = SwitchExecutionOptions.From(_settings) with
+        {
+            PrimaryRestartConfirmed = needsConfirmation && plan.DesktopToClose.Count > 0,
+            ManagedRestartConfirmed = needsConfirmation && restartManaged,
+        };
         SwitchResult? result = null;
         await RunBusy(Loc.BusySwitching(item.DisplayName), async () =>
         {
@@ -409,7 +425,7 @@ public sealed partial class AccountsViewModel : ObservableObject, IDisposable
                 var targetRes = await _targetSwitchService.SwitchToChatGptAsync(
                     item.Id,
                     _registry.Profiles.ToList(),
-                    SwitchExecutionOptions.From(_settings));
+                    options);
                 var outcome = targetRes.Outcome switch
                 {
                     TargetSwitchOutcome.Success => SwitchOutcome.Success,
@@ -423,7 +439,7 @@ public sealed partial class AccountsViewModel : ObservableObject, IDisposable
             else
             {
                 result = await Task.Run(() => _switch.SwitchAsync(
-                    item.Id, SwitchExecutionOptions.From(_settings)));
+                    item.Id, options));
             }
         });
 
@@ -936,6 +952,8 @@ public sealed partial class AccountsViewModel : ObservableObject, IDisposable
             SwitchOutcome.AbortedProcessRemnant => (Loc.SwitchAbortedTitle, Loc.SwitchAbortedMsg, InfoBarSeverity.Warning),
             _ => (Loc.SwitchFailedTitle, Loc.SwitchFailedMsg, InfoBarSeverity.Error),
         };
+        if (result.Outcome != SwitchOutcome.Success && !string.IsNullOrWhiteSpace(result.Message))
+            message = result.Message;
         ShowInfo(title, message, severity);
     }
 

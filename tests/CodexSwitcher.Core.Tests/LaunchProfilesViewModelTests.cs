@@ -24,6 +24,30 @@ namespace CodexSwitcher.Core.Tests;
 public sealed class LaunchProfilesViewModelTests
 {
     [Fact]
+    public async Task LegacySharedProfileIsKeptButCannotStartLiveSharing()
+    {
+        using var temp = new TempDir();
+        var legacy = new CodexLaunchProfile { Name = "Legacy share", ShareChatsWithMainCodex = true };
+        var settings = new AppSettings { CodexLaunchProfiles = [legacy] };
+        var launchService = new StubCodexLaunchService();
+        var notifications = new RecordingNotificationService();
+        using var viewModel = new LaunchProfilesViewModel(
+            settings, new NoOpSettingsStore(),
+            new AccountRegistry(new EmptyProfileStore(), new FakeClock(), new FakeAudit()),
+            new EmptyAccountReadSnapshotProvider(),
+            new ApiProviderStore(new PhysicalFileSystem(), Path.Combine(temp.Root, "api-providers.json")),
+            launchService, notifications, ImmediateUiDispatcher.Instance, new StubCommonDialogService());
+
+        viewModel.Load();
+        await viewModel.ToggleProfileCommand.ExecuteAsync(Assert.Single(viewModel.Profiles));
+
+        Assert.Equal(0, launchService.LaunchAttempts);
+        Assert.Equal(Strings.Current.LaunchProfileShareChatsDisabled, notifications.Message);
+        Assert.Same(legacy, Assert.Single(settings.CodexLaunchProfiles));
+        Assert.True(legacy.ShareChatsWithMainCodex);
+    }
+
+    [Fact]
     public async Task LegacyPrimaryProfileStaysStoredButCannotBeLaunchedFromAdditionalProfiles()
     {
         using var temp = new TempDir();
@@ -196,6 +220,7 @@ public sealed class LaunchProfilesViewModelTests
 
     private sealed class StubCodexLaunchService : ICodexLaunchService
     {
+        public IReadOnlyList<CodexConnectionRevision> ReadConnectionRevisions(Guid profileId) => [];
         public event EventHandler? SessionsChanged
         {
             add { }

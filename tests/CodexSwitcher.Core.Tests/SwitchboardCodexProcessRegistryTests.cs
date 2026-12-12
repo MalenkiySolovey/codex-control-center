@@ -2,6 +2,7 @@ using Codex.RuntimeKit.Lifecycle;
 using System.Diagnostics;
 using System.Text.Json;
 using CodexSwitcher.App.Composition;
+using CodexSwitcher.Infra.Codex.Routing;
 using Codex.RuntimeKit.Configuration;
 using Llm.ProviderKit.Models;
 using Microsoft.Extensions.DependencyInjection;
@@ -162,6 +163,36 @@ public class SwitchboardCodexProcessRegistryTests
     }
 
     [Fact]
+    public void LaunchRecoveryPreservesAnUnconfirmedMainQuitEvenWhenThePidIsGone()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var temp = new TempDir();
+        var paths = new AppPaths(temp.Root, temp.Combine("codex-home"), temp.Combine("legacy"));
+        var record = SaveDesktopManifest(paths, int.MaxValue, DateTime.UtcNow,
+            primary: true, mainDesktopQuitMayHaveBeenIssued: true);
+        var original = File.ReadAllText(record);
+        using var services = new ServiceCollection().AddSwitchboardServices(paths).BuildServiceProvider();
+        var launches = services.GetRequiredService<ICodexLaunchService>();
+
+        Assert.Empty(launches.GetRunningSessions());
+        Assert.Equal(original, File.ReadAllText(record));
+    }
+
+    [Fact]
+    public void VerifiedDesktopTreeDoesNotTreatOrdinaryOwnedRootsAsAQuitTarget()
+    {
+        using var registry = new SwitchboardCodexProcessRegistry();
+        using var current = Process.GetCurrentProcess();
+        registry.RegisterOwnedProcess(current);
+        Assert.Empty(registry.GetOwnedDesktopProcessTreeIds(current.Id));
+        registry.RegisterOwnedProcess(current, allowForceTerminationOnShutdown: false);
+        Assert.Contains(current.Id, registry.GetOwnedDesktopProcessTreeIds(current.Id));
+        Assert.Empty(registry.GetOwnedDesktopProcessTreeIds(int.MaxValue));
+        registry.UnregisterOwnedProcess(current.Id);
+        Assert.Empty(registry.GetOwnedDesktopProcessTreeIds(current.Id));
+    }
+
+    [Fact]
     public async Task LaunchService_ChangingConnectionCannotBypassPendingRecoveryInNonemptyHome()
     {
         if (!OperatingSystem.IsWindows()) return;
@@ -200,6 +231,29 @@ public class SwitchboardCodexProcessRegistryTests
         Assert.Equal("synthetic chat", File.ReadAllText(chat));
         Assert.Equal(record, File.ReadAllText(marker));
         Assert.Equal(home, Assert.Single(Directory.EnumerateDirectories(paths.LaunchHomesDir)));
+    }
+
+    [Fact]
+    public void LaunchRecoveryDoesNotClearAnotherOwnersManifest()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        using var temp = new TempDir();
+        var paths = new AppPaths(temp.Root, temp.Combine("codex-home"), temp.Combine("legacy"));
+        var profileId = Guid.NewGuid();
+        var marker = SaveDesktopManifest(paths, int.MaxValue, DateTime.UtcNow, launchProfileId: profileId);
+        var original = File.ReadAllText(marker);
+        using (CodexLaunchHomeLease.Acquire(paths.Root, profileId))
+        using (var contender = new ServiceCollection().AddSwitchboardServices(paths).BuildServiceProvider())
+        {
+            Assert.Empty(contender.GetRequiredService<ICodexLaunchService>().GetRunningSessions());
+            Assert.Equal(original, File.ReadAllText(marker));
+        }
+
+        using var recovery = new ServiceCollection().AddSwitchboardServices(paths).BuildServiceProvider();
+        Assert.Empty(recovery.GetRequiredService<ICodexLaunchService>().GetRunningSessions());
+        Assert.False(File.Exists(marker));
+        using var released = CodexLaunchHomeLease.Acquire(paths.Root, profileId);
     }
 
     [Theory]
@@ -290,22 +344,43 @@ public class SwitchboardCodexProcessRegistryTests
             .BuildServiceProvider();
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        async Task LaunchAndStopAsync(ICodexLaunchService launches, long? context, long? compact, string? explicitEffort = null)
+        async Task LaunchAndStopAsync(ICodexLaunchService launches, long? context, long? compact,
+            ulong? requestRetries, ulong? streamIdleTimeout, string? explicitEffort = null)
         {
             published.Clear();
             var session = await launches.LaunchAsync(profile, timeout.Token);
             try
             {
                 Assert.Equal(home, session.CodexHomePath);
+                Assert.Null(CodexLaunchHomeLease.TryAcquire(paths.Root, profile.Id));
+                using (var contender = CreateServices())
+                {
+                    var separateService = contender.GetRequiredService<ICodexLaunchService>();
+                    Assert.Empty(separateService.GetRunningSessions());
+                    var rejected = await Assert.ThrowsAsync<InvalidOperationException>(() => separateService.LaunchAsync(profile, timeout.Token));
+                    Assert.Contains("Another Control Center operation owns this launch profile", rejected.Message);
+                    Assert.True(File.Exists(manifest));
+                }
                 Assert.Equal(profile.CredentialProfileId, session.CredentialProfileId);
+                var status = Assert.Single(launches.ReadConnectionRevisions(profile.CredentialProfileId));
+                Assert.Equal(profile.Name, status.SessionName);
+                Assert.NotNull(status.DesiredRevisionId);
+                Assert.Null(status.RunningRevisionId);
+                Assert.Empty(launches.ReadConnectionRevisions(Guid.NewGuid()));
                 Assert.Equal("synthetic chat", File.ReadAllText(chat));
-                var effective = CodexProfileConfiguration.ReadModelSettings(File.ReadAllText(Path.Combine(home, "config.toml")));
+                var effectivePath = Path.Combine(home, "config.toml");
+                var effective = CodexProfileConfiguration.ReadModelSettings(File.ReadAllText(effectivePath));
                 Assert.Equal(explicitEffort, effective.ReasoningEffort);
                 Assert.Equal(context, effective.ContextWindow);
                 Assert.Equal(compact, effective.AutoCompactTokenLimit);
+                var routing = ControlCenterRoutingConfig.Create(fs, paths).ReadRoutingState(effectivePath);
+                var boundRoute = routing.ManagedProviders[ApiProviderProfile.GenerateStableCodexProviderId(profile.CredentialProfileId)];
+                Assert.Equal(requestRetries, boundRoute.RequestMaxRetries);
+                Assert.Equal(streamIdleTimeout, boundRoute.StreamIdleTimeoutMs);
                 var profileFiles = paths.GetCodexProfileFiles(profile.CredentialProfileId, api: true);
                 using var catalog = JsonDocument.Parse(File.ReadAllText(profileFiles.CatalogPath!));
                 Assert.Equal("medium", catalog.RootElement.GetProperty("models")[0].GetProperty("default_reasoning_level").GetString());
+                Assert.Equal(500000, catalog.RootElement.GetProperty("models")[0].GetProperty("context_window").GetInt64());
                 Assert.Contains(published, record => record.ProcessId == 0 && record.ProcessStartMayHaveBeenIssued == true);
                 var identityRecords = published.Where(record => record.ProcessId > 0).ToArray();
                 Assert.NotEmpty(identityRecords);
@@ -320,7 +395,10 @@ public class SwitchboardCodexProcessRegistryTests
                 await launches.StopSessionAsync(session.Id, timeout.Token);
             }
             Assert.Empty(launches.GetRunningSessions());
+            Assert.Empty(launches.ReadConnectionRevisions(profile.CredentialProfileId));
             Assert.False(File.Exists(manifest));
+            using var released = CodexLaunchHomeLease.Acquire(paths.Root, profile.Id);
+            Assert.False(released.HasStopReceipt(home));
         }
 
         using (var services = CreateServices())
@@ -336,11 +414,13 @@ public class SwitchboardCodexProcessRegistryTests
                     StableCodexProviderId = ApiProviderProfile.GenerateStableCodexProviderId(id),
                     SelectedModel = "deepseek-v4.1-flash",
                     ModelOverrides = new CodexModelOverrides { ContextWindowTokens = 300000, AutoCompactTokenLimit = 244800 },
+                    TransportOverrides = new ApiProviderTransportOverrides { RequestMaxRetries = 2, StreamIdleTimeoutMs = 12000 },
                     ModelInventory = new ApiProviderModelInventory
                     {
                         Models = [new ApiProviderModelItem
                         {
                             Slug = "deepseek-v4.1-flash",
+                            UserOverrides = new CodexModelOverrides { ContextWindowTokens = 500000 },
                             UserReasoning = new ModelReasoningCapabilities(["low", "medium"], "medium",
                                 new ModelCapabilityEvidence(ModelCapabilityEvidenceState.Declared, "test-override", DateTimeOffset.UnixEpoch)),
                         }],
@@ -351,20 +431,28 @@ public class SwitchboardCodexProcessRegistryTests
             var launches = services.GetRequiredService<ICodexLaunchService>();
             var firstFiles = paths.GetCodexProfileFiles(profile.CredentialProfileId, api: true);
             firstFiles.EnsureConfiguration();
-            File.AppendAllText(firstFiles.ConfigurationPath, "\nmodel_context_window = 272000 # keep manual override\n");
-            await LaunchAndStopAsync(launches, context: 272000, compact: 244800);
+            var firstRoute = ApiProviderProfile.GenerateStableCodexProviderId(profile.CredentialProfileId);
+            File.AppendAllText(firstFiles.ConfigurationPath,
+                $"\nmodel_context_window = 272000 # keep manual override\n[model_providers.{firstRoute}]\nrequest_max_retries = 0\n");
+            using (var previous = CodexLaunchHomeLease.Acquire(paths.Root, profile.Id))
+            using (var previousHandle = previous.TransferToSession())
+                CodexStoppedWorkspaceReceipt.Record(previousHandle, Guid.NewGuid(), home);
+            await LaunchAndStopAsync(launches, context: 272000, compact: 244800, requestRetries: 0, streamIdleTimeout: 12000);
             profile.CredentialProfileId = secondProviderId;
-            await LaunchAndStopAsync(launches, context: 300000, compact: 244800);
+            await LaunchAndStopAsync(launches, context: 300000, compact: 244800, requestRetries: 2, streamIdleTimeout: 12000);
             Assert.Contains("272000 # keep manual override", File.ReadAllText(firstFiles.ConfigurationPath));
         }
 
         var userConfig = paths.GetCodexProfileFiles(secondProviderId, api: true).ConfigurationPath;
         var replacement = userConfig + ".editor";
         var catalogReference = File.ReadLines(userConfig).Single(line => line.StartsWith("model_catalog_json = ", StringComparison.Ordinal));
-        File.WriteAllText(replacement, $"{catalogReference}\nmodel_context_window = 260000\nmodel_reasoning_effort = \"low\"\n");
+        var secondRoute = ApiProviderProfile.GenerateStableCodexProviderId(secondProviderId);
+        File.WriteAllText(replacement,
+            $"{catalogReference}\nmodel_context_window = 260000\nmodel_reasoning_effort = \"low\"\n[model_providers.{secondRoute}]\nstream_idle_timeout_ms = 16000\n");
         File.Move(replacement, userConfig, overwrite: true);
         using var restarted = CreateServices();
-        await LaunchAndStopAsync(restarted.GetRequiredService<ICodexLaunchService>(), context: 260000, compact: null, explicitEffort: "low");
+        await LaunchAndStopAsync(restarted.GetRequiredService<ICodexLaunchService>(), context: 260000, compact: null,
+            requestRetries: null, streamIdleTimeout: 16000, explicitEffort: "low");
         Assert.Equal(home, Assert.Single(Directory.EnumerateDirectories(paths.LaunchHomesDir)));
     }
 
@@ -447,9 +535,10 @@ public class SwitchboardCodexProcessRegistryTests
     }
 
     private static string SaveDesktopManifest(AppPaths paths, int processId, DateTime processStartedAt,
-        bool desktop = true, bool primary = false, bool runtimeKindRecorded = false)
+        bool desktop = true, bool primary = false, bool runtimeKindRecorded = false, Guid? launchProfileId = null,
+        bool mainDesktopQuitMayHaveBeenIssued = false)
     {
-        var launchProfileId = Guid.NewGuid();
+        launchProfileId ??= Guid.NewGuid();
         var credentialProfileId = Guid.NewGuid();
         var runtimeSuffix = desktop ? "desktop" : "cli";
         var home = Path.Combine(paths.LaunchHomesDir, $"{launchProfileId:N}-2-{credentialProfileId:N}-{runtimeSuffix}");
@@ -469,6 +558,7 @@ public class SwitchboardCodexProcessRegistryTests
             useManagedWorkspace = primary,
             useMultipleProviders = primary,
             desktopUserDataDirectory = primary ? paths.Root : null,
+            mainDesktopQuitMayHaveBeenIssued,
         }));
         return path;
     }

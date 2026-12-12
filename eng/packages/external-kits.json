@@ -20,10 +20,10 @@
     {
       "name": "codex-runtime-kit",
       "repository": "https://github.com/MalenkiySolovey/codex-runtime-kit.git",
-      "commit": "dbe91fa7b4e06fc9c49acf024b1fd62f1cc5d3d7",
+      "commit": "d5558789901535ae800ab8c5667244a856ff1e3b",
       "project": "src/Codex.RuntimeKit/Codex.RuntimeKit.csproj",
       "packageId": "Codex.RuntimeKit",
-      "version": "0.1.0-stage7.rev7config1"
+      "version": "0.1.0-stage7.rev7shutdown1"
     },
     {
       "name": "credential-vault-kit",

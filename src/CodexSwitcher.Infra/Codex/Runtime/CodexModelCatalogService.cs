@@ -214,8 +214,7 @@ public sealed class CodexModelCatalogService : ICodexModelCatalogService
             return null;
         }
 
-        var effectiveContext = modelOverrides?.ContextWindowTokens ?? contextWindowTokens ?? profile.ModelOverrides?.ContextWindowTokens;
-        var effectiveOverrides = modelOverrides ?? profile.ModelOverrides;
+        var effectiveContext = modelOverrides?.ContextWindowTokens ?? contextWindowTokens;
 
         lock (_sync)
         {
@@ -238,7 +237,7 @@ public sealed class CodexModelCatalogService : ICodexModelCatalogService
             // A profile's display name identifies the endpoint, not every
             // model in its picker. The inventory uses API-reported display
             // names when available or a cosmetic slug humanization instead.
-            profile.ModelInventory.EnsureSelectedModelMigrated(slug, null, effectiveContext, effectiveOverrides);
+            profile.ModelInventory.EnsureSelectedModelMigrated(slug, contextWindow: effectiveContext);
 
             var format = CodexModelCatalog.FormatForRuntime(runtimeVersion);
             var isLegacy = format == CodexModelCatalogFormat.LegacyArray;

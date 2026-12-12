@@ -359,14 +359,6 @@ public sealed class ApiModelInventoryRefreshService : IApiModelInventoryRefreshS
 
         profile.NormalizeSelectedModel();
         var inventory = profile.ModelInventory ??= new ApiProviderModelInventory();
-        // The inventory owns selection; normalization migrates a legacy-only
-        // profile before discovery while preserving an existing inventory
-        // selection that differs from the compatibility projection.
-        inventory.EnsureSelectedModelMigrated(
-            profile.GetEffectiveSelectedModel(),
-            displayName: null,
-            contextWindow: profile.ModelOverrides?.ContextWindowTokens,
-            overrides: profile.ModelOverrides);
         var beforeInventory = SnapshotInventory(inventory);
         var merge = inventory.ApplyModelObservation(discovery);
         NormalizeProfileDerivedDisplayNames(profile);

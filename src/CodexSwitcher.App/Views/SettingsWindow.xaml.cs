@@ -58,6 +58,7 @@ namespace CodexSwitcher.App.Views;
 public sealed partial class SettingsWindow : Window
 {
     private bool _initialDiagnosticsStarted;
+    private bool _mainModeCommandInProgress;
     private readonly string? _performanceTracePrefix;
 
     public SettingsViewModel ViewModel { get; }
@@ -83,6 +84,8 @@ public sealed partial class SettingsWindow : Window
     {
         if (_initialDiagnosticsStarted)
         {
+            if (args.WindowActivationState != WindowActivationState.Deactivated)
+                await ViewModel.RefreshMainCodexStateAsync();
             return;
         }
 
@@ -92,6 +95,7 @@ public sealed partial class SettingsWindow : Window
         {
             await Task.Yield();
             RecordSettingsOpenPhase("Interactive");
+            await ViewModel.RefreshMainCodexStateAsync();
             await ViewModel.LoadDeferredDiagnosticsAsync();
             RecordSettingsOpenPhase("DiagnosticsComplete");
         }
@@ -99,6 +103,47 @@ public sealed partial class SettingsWindow : Window
         {
             // Settings remains usable if optional diagnostics fail during initial load.
         }
+    }
+
+    private async void OnOpenManagedMainCodexClick(object sender, RoutedEventArgs e) => await OpenMainModeAsync(managed: true);
+
+    private async void OnOpenNativeMainCodexClick(object sender, RoutedEventArgs e) => await OpenMainModeAsync(managed: false);
+
+    private async Task OpenMainModeAsync(bool managed)
+    {
+        if (_mainModeCommandInProgress) return;
+        _mainModeCommandInProgress = true;
+        try
+        {
+            var loc = ViewModel.Loc;
+            var dialog = new ContentDialog
+            {
+                XamlRoot = ((FrameworkElement)Content).XamlRoot,
+                Title = loc.MainCodexModeConfirmation,
+                Content = managed ? loc.MainCodexQuitBeforeSwitch : loc.MainCodexConfirmNativeQuit,
+                PrimaryButtonText = managed ? loc.MainCodexOpenManaged : loc.MainCodexOpenNative,
+                CloseButtonText = loc.MainCodexCancel,
+                DefaultButton = ContentDialogButton.Close,
+            };
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+                await ViewModel.OpenMainCodexModeAsync(managed);
+        }
+        finally { _mainModeCommandInProgress = false; }
+    }
+
+    private void OnSaveMainCodexShortcutClick(object sender, RoutedEventArgs e) => ViewModel.ChangeMainCodexShortcut(createOrUpdate: true);
+
+    private async void OnRemoveMainCodexShortcutClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new ContentDialog
+        {
+            XamlRoot = ((FrameworkElement)Content).XamlRoot,
+            Title = ViewModel.Loc.MainCodexShortcutRemoveConfirmation,
+            PrimaryButtonText = ViewModel.Loc.MainCodexRemoveShortcut,
+            CloseButtonText = ViewModel.Loc.MainCodexCancel,
+            DefaultButton = ContentDialogButton.Close,
+        };
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary) ViewModel.ChangeMainCodexShortcut(createOrUpdate: false);
     }
 
     private void RecordSettingsOpenPhase(string phase)

@@ -32,6 +32,9 @@ internal sealed class MainCodexDesktopLease : IDisposable
         }
     }
 
+    // Called under the stopped session's CompletionGate; reuses the locking handle.
+    internal static MainCodexDesktopLease ReclaimStoppedSession(FileStream handle) => new(handle);
+
     internal FileStream TransferToSession() => Interlocked.Exchange(ref _handle, null)
         ?? throw new InvalidOperationException("Main Codex Desktop ownership has already been transferred or released.");
 

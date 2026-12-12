@@ -382,46 +382,57 @@ public sealed partial class ShellView : UserControl
         var files = _profilePaths.GetCodexProfileFiles(id, api: provider is not null);
         var body = new StackPanel { Spacing = 10 };
         var status = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var fileError = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        static string Short(string revision) => revision[..Math.Min(12, revision.Length)];
         void RefreshStatus()
         {
-            var session = _managedLaunches.GetRunningSessions().FirstOrDefault(item =>
-                item.CredentialProfileId == id && item.ConfigurationRevision is not null);
-            status.Text = session?.ProfileRevisionState switch
+            var revisions = _managedLaunches.ReadConnectionRevisions(id);
+            var text = revisions.Count == 0 ? Loc.ProfileConfigInactive : string.Join("\n\n", revisions.Select(item =>
             {
-                CodexProfileRevisionState.Pending => Loc.ProfileConfigWaiting,
-                CodexProfileRevisionState.InvalidSource => Loc.ProfileConfigInvalid,
-                CodexProfileRevisionState.BindingChanged => Loc.ProfileConfigBindingChanged,
-                CodexProfileRevisionState.RuntimeUnverified => Loc.ProfileConfigRuntimeUnverified,
-                CodexProfileRevisionState.RequiresNewDesktopSession => Loc.ProfileConfigRequiresNewDesktopSession,
-                _ => session?.ConfigurationRevision is { } revision
-                    ? Loc.ProfileConfigStarted(revision[..Math.Min(12, revision.Length)])
-                    : Loc.ProfileConfigInactive,
-            };
+                var detail = item.State switch
+                {
+                    CodexProfileRevisionState.Pending when item.RequiresRelaunch => Loc.ProfileConfigRequiresRelaunch,
+                    CodexProfileRevisionState.Pending => Loc.ProfileConfigWaiting,
+                    CodexProfileRevisionState.InvalidSource => Loc.ProfileConfigInvalid,
+                    CodexProfileRevisionState.BindingChanged => Loc.ProfileConfigBindingChanged,
+                    CodexProfileRevisionState.RuntimeUnverified => Loc.ProfileConfigRuntimeUnverified,
+                    CodexProfileRevisionState.RequiresNewDesktopSession => Loc.ProfileConfigRequiresNewDesktopSession,
+                    _ => null,
+                };
+                var lines = new List<string> { item.SessionName };
+                if (item.DesiredRevisionId is { } desired) lines.Add(Loc.ProfileConfigValidated(Short(desired)));
+                lines.Add(item.RunningRevisionId is { } running
+                    ? Loc.ProfileConfigStarted(Short(running))
+                    : Loc.ProfileConfigRuntimeUnverified);
+                if (detail is not null && detail != lines[^1]) lines.Add(detail);
+                return string.Join("\n", lines);
+            }));
+            if (status.Text != text) status.Text = text;
         }
         try
         {
-            files.EnsureConfiguration();
+            files.EnsureConfiguration(provider?.StableCodexProviderId);
             RefreshStatus();
             body.Children.Add(new TextBlock { Text = files.ConfigurationPath, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
-            AddProfileFileButton(body, Loc.ProfileOpenConfig, files.ConfigurationPath, status);
-            AddProfileFileButton(body, Loc.ProfileOpenFolder, files.DirectoryPath, status);
+            AddProfileFileButton(body, Loc.ProfileOpenConfig, files.ConfigurationPath, fileError);
+            AddProfileFileButton(body, Loc.ProfileOpenFolder, files.DirectoryPath, fileError);
             if (provider is not null && files.CatalogPath is { } catalog)
             {
                 body.Children.Add(new TextBlock { Text = catalog, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
                 body.Children.Add(new TextBlock { Text = Loc.ProfileGeneratedCatalog, TextWrapping = TextWrapping.Wrap });
-                var button = AddProfileFileButton(body, Loc.ProfileOpenCatalog, catalog, status, openOnClick: false);
+                var button = AddProfileFileButton(body, Loc.ProfileOpenCatalog, catalog, fileError, openOnClick: false);
                 button.Click += async (_, _) =>
                 {
                     button.IsEnabled = false;
                     try
                     {
                         if (!File.Exists(catalog)) await Task.Run(() => _profileCatalogs.EnsureProfileModelCatalog(provider));
-                        OpenProfileFile(catalog, status);
+                        OpenProfileFile(catalog, fileError);
                     }
                     catch (Exception exception) when (exception is IOException or InvalidDataException or
                         InvalidOperationException or UnauthorizedAccessException)
                     {
-                        status.Text = Loc.ProfileFilesFailed;
+                        fileError.Text = Loc.ProfileFilesFailed;
                     }
                     finally
                     {
@@ -433,10 +444,11 @@ public sealed partial class ShellView : UserControl
         catch (Exception exception) when (exception is IOException or InvalidDataException or
             UnauthorizedAccessException or InvalidOperationException)
         {
-            status.Text = Loc.ProfileFilesFailed;
+            fileError.Text = Loc.ProfileFilesFailed;
         }
 
         body.Children.Add(status);
+        body.Children.Add(fileError);
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
@@ -444,10 +456,14 @@ public sealed partial class ShellView : UserControl
             Content = new ScrollViewer { Content = body },
             CloseButtonText = Loc.Close,
         };
-        void SessionsChanged(object? sender, EventArgs args) => DispatcherQueue.TryEnqueue(RefreshStatus);
-        _managedLaunches.SessionsChanged += SessionsChanged;
+        // Multiplexer revisions move independently of the Desktop process and default selection.
+        // Read the local snapshots only while this dialog is open.
+        var refresh = DispatcherQueue.CreateTimer();
+        refresh.Interval = TimeSpan.FromMilliseconds(500);
+        refresh.Tick += (_, _) => RefreshStatus();
+        refresh.Start();
         try { await dialog.ShowAsync(); }
-        finally { _managedLaunches.SessionsChanged -= SessionsChanged; }
+        finally { refresh.Stop(); }
     }
 
     private Button AddProfileFileButton(StackPanel panel, string label, string path, TextBlock status, bool openOnClick = true)
@@ -465,6 +481,7 @@ public sealed partial class ShellView : UserControl
             CodexProfileFiles.ValidateLocalPath(path);
             if (!File.Exists(path) && !Directory.Exists(path)) throw new FileNotFoundException();
             using var started = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
+            status.Text = string.Empty;
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or
             UnauthorizedAccessException or System.ComponentModel.Win32Exception)

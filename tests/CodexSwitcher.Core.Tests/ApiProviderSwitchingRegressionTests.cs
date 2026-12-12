@@ -51,7 +51,8 @@ public sealed class ApiProviderSwitchingRegressionTests
         public SwitchTransactionExecutor Executor { get; }
         public CodexTargetSwitchService Facade { get; }
 
-        public TestEnvironment(bool includeRuntimeVerifier = true)
+        public TestEnvironment(bool includeRuntimeVerifier = true, bool? allowGlobalProcessControl = null,
+            bool useProfileRoutingProjection = false)
         {
             Fs = new FaultInjectingFileSystem(new PhysicalFileSystem());
             var brokerExe = TestKeyBrokerLocator.FindKeyBrokerBinary();
@@ -80,7 +81,9 @@ public sealed class ApiProviderSwitchingRegressionTests
                 Audit,
                 Paths.Codex,
                 modelCatalogService: CatalogService,
-                runtimeModelCatalogVerifier: includeRuntimeVerifier ? RuntimeVerifier : null);
+                runtimeModelCatalogVerifier: includeRuntimeVerifier ? RuntimeVerifier : null,
+                allowGlobalProcessControlOverride: allowGlobalProcessControl,
+                profileRoutingProjection: useProfileRoutingProjection ? new ApiProfileRoutingProjection(Paths, Fs, SecretStore) : null);
             Facade = new CodexTargetSwitchService(PlanBuilder, Executor);
         }
 
@@ -162,6 +165,67 @@ public sealed class ApiProviderSwitchingRegressionTests
                 ],
             },
         };
+    }
+
+    [Fact]
+    public async Task SwitchProjectsModelAndTimingsFromTheProfileAndDoesNotRestoreRemovedLegacyValues()
+    {
+        using var env = new TestEnvironment(useProfileRoutingProjection: true);
+        env.SetInitialConfig();
+        var profile = CreateSelectableProfile();
+        profile.ModelOverrides = new CodexModelOverrides { ContextWindowTokens = 300000, AutoCompactTokenLimit = 244800 };
+        profile.TransportOverrides = new ApiProviderTransportOverrides { RequestMaxRetries = 2, StreamIdleTimeoutMs = 12000 };
+        env.ApiStore.Save(profile);
+        env.SecretStore.SaveApiKey(profile.EndpointId!.Value, "fixture-key");
+        var profileFiles = env.Paths.GetCodexProfileFiles(profile.Id, api: true);
+        profileFiles.EnsureConfiguration();
+        var template = File.ReadAllText(profileFiles.ConfigurationPath);
+        var providerId = profile.StableCodexProviderId;
+        File.WriteAllText(profileFiles.ConfigurationPath, template +
+            $"\nmodel = 'model-b'\nmodel_context_window = 272000\n[model_providers.{providerId}]\nrequest_max_retries = 0\n");
+
+        var first = await env.Facade.SwitchToApiProviderAsync(profile.Id, DefaultOpts);
+        Assert.Equal(TargetSwitchOutcome.Success, first.Outcome);
+        Assert.Equal("model-b", env.RuntimeVerifier.LastExpectedModel);
+        var firstConfig = File.ReadAllText(env.Paths.Codex.ConfigTomlPath);
+        Assert.Equal(new CodexProfileModelSettings("model-b", null, 272000, 244800), CodexProfileConfiguration.ReadModelSettings(firstConfig));
+        var firstRoute = env.RoutingStore.ReadRoutingState(env.Paths.Codex.ConfigTomlPath).ManagedProviders[providerId];
+        Assert.Equal(0UL, firstRoute.RequestMaxRetries);
+        Assert.Equal(12000UL, firstRoute.StreamIdleTimeoutMs);
+        Assert.Equal(profile.BaseUrl, firstRoute.BaseUrl);
+
+        File.WriteAllText(profileFiles.ConfigurationPath, template +
+            $"\nmodel_context_window = 260000\n[model_providers.{providerId}]\nstream_idle_timeout_ms = 16000\n");
+        var second = await env.Facade.SwitchToApiProviderAsync(profile.Id, DefaultOpts);
+        Assert.Equal(TargetSwitchOutcome.Success, second.Outcome);
+        var secondConfig = File.ReadAllText(env.Paths.Codex.ConfigTomlPath);
+        Assert.Equal(new CodexProfileModelSettings("model-a", null, 260000, null), CodexProfileConfiguration.ReadModelSettings(secondConfig));
+        var secondRoute = env.RoutingStore.ReadRoutingState(env.Paths.Codex.ConfigTomlPath).ManagedProviders[providerId];
+        Assert.Null(secondRoute.RequestMaxRetries);
+        Assert.Equal(16000UL, secondRoute.StreamIdleTimeoutMs);
+    }
+
+    [Theory]
+    [InlineData("model = [")]
+    [InlineData("model = 'model-disabled'")]
+    [InlineData("model_provider = 'other'")]
+    public async Task SwitchRefusesInvalidProfileBeforeChangingTheActiveConfiguration(string invalid)
+    {
+        using var env = new TestEnvironment(useProfileRoutingProjection: true);
+        env.SetInitialConfig();
+        var profile = CreateSelectableProfile();
+        env.ApiStore.Save(profile);
+        env.SecretStore.SaveApiKey(profile.EndpointId!.Value, "fixture-key");
+        var profileFiles = env.Paths.GetCodexProfileFiles(profile.Id, api: true);
+        profileFiles.EnsureConfiguration();
+        File.AppendAllText(profileFiles.ConfigurationPath, $"\n{invalid}\n");
+        var before = File.ReadAllBytes(env.Paths.Codex.ConfigTomlPath);
+
+        var result = await env.Facade.SwitchToApiProviderAsync(profile.Id, DefaultOpts);
+
+        Assert.Equal(TargetSwitchOutcome.Failed, result.Outcome);
+        Assert.Equal(before, File.ReadAllBytes(env.Paths.Codex.ConfigTomlPath));
+        Assert.Equal(0, env.RuntimeVerifier.VerificationCalls);
     }
 
     [Fact]
@@ -763,20 +827,14 @@ public sealed class ApiProviderSwitchingRegressionTests
         env.SecretStore.SaveApiKey(endpointId, "valid-key");
 
         // Inject postcondition failure: simulate postRouting reading corrupted/tampered model_provider
-        var callCount = 0;
-        env.Fs.OnReadAllBytes = path =>
+        env.Fs.OnTextWrittenAtomically = (path, _) =>
         {
             if (path.Equals(env.Paths.Codex.ConfigTomlPath, StringComparison.OrdinalIgnoreCase))
             {
-                callCount++;
-                // Let the first reads (fingerprint / existing content) pass through normally.
-                // When postcondition verification runs (call 3+), simulate mismatched model_provider
-                if (callCount >= 3)
-                {
-                    return System.Text.Encoding.UTF8.GetBytes("model_provider = \"tampered_provider\"\nmodel = \"test-model\"\n");
-                }
+                env.Fs.OnReadAllBytes = readPath => readPath.Equals(path, StringComparison.OrdinalIgnoreCase)
+                    ? "model_provider = \"tampered_provider\"\nmodel = \"test-model\"\n"u8.ToArray()
+                    : null;
             }
-            return null;
         };
 
         var result = await env.Facade.SwitchToApiProviderAsync(modelId, DefaultOpts);
@@ -790,6 +848,30 @@ public sealed class ApiProviderSwitchingRegressionTests
         env.Fs.OnReadAllBytes = null;
         var restoredToml = env.Fs.ReadAllText(env.Paths.Codex.ConfigTomlPath);
         Assert.Equal(initialToml, restoredToml);
+    }
+
+    [Fact]
+    public async Task ExternalEditBeforeGlobalProjectionCommitIsNotOverwrittenOrRolledBack()
+    {
+        using var env = new TestEnvironment(useProfileRoutingProjection: true);
+        env.SetInitialConfig();
+        var profile = CreateSelectableProfile();
+        env.ApiStore.Save(profile);
+        env.SecretStore.SaveApiKey(profile.EndpointId!.Value, "fixture-key");
+        const string externalEdit = "model_provider = 'openai'\nmodel = 'external'\n# external edit\n";
+        var activeConfig = env.Paths.Codex.ConfigTomlPath;
+        var catalog = env.Paths.GetCodexProfileFiles(profile.Id, api: true).CatalogPath;
+        env.Fs.OnTextWrittenAtomically = (path, _) =>
+        {
+            if (path.Equals(catalog, StringComparison.OrdinalIgnoreCase)) File.WriteAllText(activeConfig, externalEdit);
+        };
+
+        var result = await env.Facade.SwitchToApiProviderAsync(profile.Id, DefaultOpts);
+
+        Assert.Equal(TargetSwitchOutcome.Failed, result.Outcome);
+        Assert.Contains("changed during the switch", result.Message);
+        Assert.Equal(externalEdit, File.ReadAllText(activeConfig));
+        Assert.Equal(0, env.RuntimeVerifier.VerificationCalls);
     }
 
     [Fact]
@@ -826,6 +908,29 @@ public sealed class ApiProviderSwitchingRegressionTests
         Assert.False(env.Proc.CloseCalled);
         Assert.Equal(0, env.Proc.FindRunningCalls);
         Assert.Contains(runningApp, env.Proc.Running);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ApiSwitch_AbortsBeforeCatalogAndRoutingWithoutConfirmedExit(bool confirmed)
+    {
+        using var env = new TestEnvironment(allowGlobalProcessControl: true);
+        env.SetInitialConfig();
+        var profile = CreateSelectableProfile();
+        env.ApiStore.Save(profile);
+        env.SecretStore.SaveApiKey(profile.EndpointId!.Value, "fixture-key");
+        env.Proc.Running = [new(42, "Codex", @"C:\Apps\Codex\Codex.exe", null, CodexProcessKind.DesktopApp)];
+        env.Proc.PrimaryGracefulCloseSucceeds = false;
+        var configBefore = env.Fs.ReadAllBytes(env.Paths.Codex.ConfigTomlPath);
+
+        var result = await env.Facade.SwitchToApiProviderAsync(profile.Id, DefaultOpts with { PrimaryRestartConfirmed = confirmed });
+
+        Assert.Equal(TargetSwitchOutcome.AbortedProcessRemnant, result.Outcome);
+        Assert.Equal(confirmed, env.Proc.CloseCalled);
+        Assert.Empty(env.Proc.Relaunched);
+        Assert.Equal(0, env.RuntimeVerifier.VerificationCalls);
+        Assert.Equal(configBefore, env.Fs.ReadAllBytes(env.Paths.Codex.ConfigTomlPath));
     }
 
     [Fact]

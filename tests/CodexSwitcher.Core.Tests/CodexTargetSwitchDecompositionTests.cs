@@ -1,5 +1,6 @@
 using CodexSwitcher.Infra.Codex.Routing;
 using Codex.RuntimeKit.Configuration;
+using Codex.RuntimeKit.Lifecycle;
 using System.Security.Cryptography;
 using System.Text.Json;
 using CodexSwitcher.Core.Accounts.Models;
@@ -42,7 +43,8 @@ public sealed class CodexTargetSwitchDecompositionTests
         public CodexTargetSwitchService Facade { get; }
         public List<ProfileMetadata> ChatGptProfiles => Registry.Profiles.ToList();
 
-        public DecompositionTestEnv(bool allowGlobalProcessControl = false)
+        public DecompositionTestEnv(bool allowGlobalProcessControl = false,
+            Func<ActiveTarget, bool, CancellationToken, ValueTask<IMainDesktopSwitchTransition>>? acquireMainDesktopTransition = null)
         {
             Fs = new FaultInjectingFileSystem(new PhysicalFileSystem());
             var brokerExe = TestKeyBrokerLocator.FindKeyBrokerBinary();
@@ -72,7 +74,8 @@ public sealed class CodexTargetSwitchDecompositionTests
                 Audit,
                 Paths.Codex,
                 modelCatalogService: CatalogService,
-                allowGlobalProcessControlOverride: allowGlobalProcessControl);
+                allowGlobalProcessControlOverride: allowGlobalProcessControl,
+                acquireMainDesktopTransition: acquireMainDesktopTransition);
             Facade = new CodexTargetSwitchService(PlanBuilder, Executor);
         }
 
@@ -397,8 +400,10 @@ public sealed class CodexTargetSwitchDecompositionTests
         Assert.False(model.TryGetProperty("max_context_window", out _));
     }
 
-    [Fact]
-    public async Task SwitchToChatGpt_WhenReturningFromCatalogProvider_ForcesProcessRestartAndRemovesCatalog()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SwitchToChatGpt_WhenReturningFromCatalogProvider_RequiresRestartConfirmation(bool confirmed)
     {
         using var env = new DecompositionTestEnv(allowGlobalProcessControl: true);
         var aBytes = Sample.AuthJson(accountId: "acct_chatgpt");
@@ -431,7 +436,17 @@ public sealed class CodexTargetSwitchDecompositionTests
         env.Proc.Running = [runningApp];
 
         // Return to ChatGPT
-        var result = await env.Facade.SwitchToChatGptAsync(chatGptProfile.Id, env.ChatGptProfiles, DoNothingOpts);
+        var result = await env.Facade.SwitchToChatGptAsync(chatGptProfile.Id, env.ChatGptProfiles,
+            DoNothingOpts with { PrimaryRestartConfirmed = confirmed });
+
+        if (!confirmed)
+        {
+            Assert.Equal(TargetSwitchOutcome.AbortedProcessRemnant, result.Outcome);
+            Assert.False(env.Proc.CloseCalled);
+            Assert.Empty(env.Proc.Relaunched);
+            Assert.Equal(routingWithCatalog.Fingerprint, env.RoutingStore.ReadRoutingState(env.Paths.Codex.ConfigTomlPath).Fingerprint);
+            return;
+        }
 
         Assert.Equal(TargetSwitchOutcome.Success, result.Outcome);
         Assert.True(env.Proc.CloseCalled, "Running process must be closed when returning from catalog provider to ChatGPT.");
@@ -477,6 +492,200 @@ public sealed class CodexTargetSwitchDecompositionTests
         Assert.Equal(TargetSwitchOutcome.Success, result.Outcome);
         Assert.Empty(env.Proc.Relaunched);
         Assert.False(env.Proc.CloseCalled, "Route-only switch with unchanged catalog must not restart running processes.");
+    }
+
+    [Fact]
+    public async Task PrimarySwitchRefusalLeavesActiveAuthAndConfigUntouched()
+    {
+        using var env = new DecompositionTestEnv(allowGlobalProcessControl: true,
+            acquireMainDesktopTransition: (_, _, _) => throw new InvalidOperationException("Main is busy or unknown."));
+        var original = "model_provider = \"openai\"\n";
+        File.WriteAllText(env.Paths.Codex.ConfigTomlPath, original);
+        var auth = "{\"auth_mode\":\"chatgpt\"}"u8.ToArray();
+        env.SetActiveSlot(auth);
+        var target = new ApiProviderProfile { Id = Guid.NewGuid(), SelectedModel = "test-model" };
+
+        var result = await env.Executor.ExecuteAsync(new ApiProviderSwitchPlan(target, "unused", DoNothingOpts));
+
+        Assert.Equal(TargetSwitchOutcome.AbortedProcessRemnant, result.Outcome);
+        Assert.Equal(original, File.ReadAllText(env.Paths.Codex.ConfigTomlPath));
+        Assert.Equal(auth, env.ReadActiveSlot());
+        Assert.False(env.Proc.CloseCalled);
+        Assert.Empty(env.Proc.Relaunched);
+    }
+
+    private sealed class DesktopTransition(bool managed, Func<Task>? onReopen = null) : IMainDesktopSwitchTransition
+    {
+        public bool StoppedManagedDesktop => managed;
+        public bool Disposed { get; private set; }
+        public int Reopens { get; private set; }
+
+        public Task ReopenManagedAsync(CancellationToken cancellationToken)
+        {
+            Assert.True(managed);
+            Assert.False(Disposed);
+            Assert.Equal(0, Reopens++);
+            return onReopen?.Invoke() ?? Task.CompletedTask;
+        }
+
+        public void Dispose() => Disposed = true;
+    }
+
+    private static ApiProviderProfile AddSwitchApi(DecompositionTestEnv env)
+    {
+        var id = Guid.NewGuid();
+        var profile = new ApiProviderProfile
+        {
+            Id = id,
+            StableCodexProviderId = ApiProviderProfile.GenerateStableCodexProviderId(id),
+            Nickname = "Switch API",
+            BaseUrl = "https://switch.test/v1",
+            SelectedModel = "test-model",
+            MultiplexerEnabled = true,
+        };
+        env.ApiStore.Save(profile);
+        env.SecretStore.SaveApiKey(id, "synthetic-key");
+        return profile;
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task GlobalApiSwitchReopensOnlyStoppedManagedAfterCommit(bool managed, bool failReopen)
+    {
+        DecompositionTestEnv? context = null;
+        ApiProviderProfile? target = null;
+        var transition = new DesktopTransition(managed, () =>
+        {
+            Assert.Equal(target!.StableCodexProviderId, context!.RoutingStore.ReadRoutingState(context.Paths.Codex.ConfigTomlPath).ModelProvider);
+            return failReopen ? Task.FromException(new IOException("synthetic reopen failure")) : Task.CompletedTask;
+        });
+        using var env = context = new DecompositionTestEnv(allowGlobalProcessControl: true,
+            acquireMainDesktopTransition: (requested, confirmed, _) =>
+            {
+                Assert.True(confirmed);
+                Assert.Equal(target!.Id, Assert.IsType<ActiveTarget.Api>(requested).Profile.Id);
+                Assert.Equal("openai", context!.RoutingStore.ReadRoutingState(context.Paths.Codex.ConfigTomlPath).ModelProvider);
+                return ValueTask.FromResult<IMainDesktopSwitchTransition>(transition);
+            });
+        File.WriteAllText(env.Paths.Codex.ConfigTomlPath, "model_provider = \"openai\"\n");
+        var auth = Sample.AuthJson(accountId: "test-original-account");
+        env.SetActiveSlot(auth);
+        target = AddSwitchApi(env);
+        var bindings = new CodexThreadBindings(new CodexManagedWorkspace(env.Dir.Combine("main-workspace")));
+        var original = bindings.BindNativeThread(Guid.NewGuid(), Guid.NewGuid());
+
+        var result = await env.Facade.SwitchToApiProviderAsync(target.Id, DoNothingOpts with { ManagedRestartConfirmed = true });
+
+        Assert.Equal(failReopen ? TargetSwitchOutcome.SuccessWithReopenWarning : TargetSwitchOutcome.Success, result.Outcome);
+        Assert.Equal(target.StableCodexProviderId, env.RoutingStore.ReadRoutingState(env.Paths.Codex.ConfigTomlPath).ModelProvider);
+        Assert.Equal(auth, env.ReadActiveSlot());
+        Assert.Equal(original, bindings.Find(original.ThreadId));
+        Assert.True(transition.Disposed);
+        Assert.Equal(managed ? 1 : 0, transition.Reopens);
+        Assert.False(env.Proc.CloseCalled);
+        Assert.Empty(env.Proc.Relaunched);
+    }
+
+    [Fact]
+    public async Task GlobalAccountSwitchReopensAfterNewAuthAndAccountLocksAreReleased()
+    {
+        DecompositionTestEnv? context = null;
+        var nextAuth = Sample.AuthJson(accountId: "next-account");
+        ProfileMetadata? target = null;
+        var transition = new DesktopTransition(true, async () =>
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            using var account = await context!.ChatGptSwitch.Coordinator.LockAsync(target!.Id, deadline.Token);
+            Assert.Equal(nextAuth, context.ReadActiveSlot());
+            Assert.True(context.Registry.Find(target.Id)?.IsActive);
+        });
+        using var env = context = new DecompositionTestEnv(allowGlobalProcessControl: true,
+            acquireMainDesktopTransition: (requested, confirmed, _) =>
+            {
+                Assert.True(confirmed);
+                Assert.Equal(target!.Id, Assert.IsType<ActiveTarget.ChatGpt>(requested).ProfileId);
+                return ValueTask.FromResult<IMainDesktopSwitchTransition>(transition);
+            });
+        var originalAuth = Sample.AuthJson(accountId: "original-account");
+        env.AddChatGptProfile("Original", originalAuth, active: true);
+        target = env.AddChatGptProfile("Next", nextAuth, active: false);
+        env.SetActiveSlot(originalAuth);
+
+        var result = await env.Facade.SwitchToChatGptAsync(target.Id, env.ChatGptProfiles,
+            DoNothingOpts with { ManagedRestartConfirmed = true });
+
+        Assert.Equal(TargetSwitchOutcome.Success, result.Outcome);
+        Assert.True(transition.Disposed);
+        Assert.Equal(1, transition.Reopens);
+        Assert.False(env.Proc.CloseCalled);
+        Assert.Empty(env.Proc.Relaunched);
+    }
+
+    [Theory]
+    [InlineData("unconfirmed")]
+    [InlineData("route-only")]
+    [InlineData("model-only")]
+    [InlineData("opt-out")]
+    public async Task ManagedRestartConsentDoesNotLeakToOtherOperations(string operation)
+    {
+        using var env = new DecompositionTestEnv(allowGlobalProcessControl: true,
+            acquireMainDesktopTransition: (_, consent, _) =>
+            {
+                Assert.False(consent);
+                throw new MainDesktopSwitchRefusedException("Restart consent was not given.");
+            });
+        var target = AddSwitchApi(env);
+        var confirmed = DoNothingOpts with { ManagedRestartConfirmed = true };
+        var nested = new ApiProviderSwitchPlan(target, "unused", confirmed);
+        CodexSwitchPlan plan = operation switch
+        {
+            "route-only" => new ApiRouteSwitchPlan(target, "next", "https://next.test/v1", true, confirmed),
+            "model-only" => new ApiProviderModelSelectionPlan(target, "new", "old", true, false, nested),
+            "opt-out" => nested with { Options = confirmed with { ReopenDesktopAfterSwitch = false } },
+            _ => nested with { Options = DoNothingOpts with { PrimaryRestartConfirmed = true } },
+        };
+
+        var result = await env.Executor.ExecuteAsync(plan);
+
+        Assert.Equal(TargetSwitchOutcome.AbortedProcessRemnant, result.Outcome);
+        Assert.Equal("Restart consent was not given.", result.Message);
+        Assert.False(File.Exists(env.Paths.Codex.ConfigTomlPath));
+        Assert.False(env.Proc.CloseCalled);
+    }
+
+    [Theory]
+    [InlineData("cancelled")]
+    [InlineData("rollback")]
+    [InlineData("external-race")]
+    public async Task StoppedManagedDoesNotReopenOnUnverifiedSwitch(string scenario)
+    {
+        using var cancel = new CancellationTokenSource();
+        var transition = new DesktopTransition(true);
+        using var env = new DecompositionTestEnv(allowGlobalProcessControl: true,
+            acquireMainDesktopTransition: (_, _, _) =>
+            {
+                if (scenario == "cancelled") cancel.Cancel();
+                return ValueTask.FromResult<IMainDesktopSwitchTransition>(transition);
+            });
+        var target = AddSwitchApi(env);
+        const string original = "model_provider = \"openai\"\n";
+        File.WriteAllText(env.Paths.Codex.ConfigTomlPath, original);
+        env.SetActiveSlot(Sample.AuthJson(accountId: "test-original-account"));
+        if (scenario == "rollback") env.Fs.FailAtomicWriteForPath = env.Paths.Codex.ConfigTomlPath;
+        if (scenario == "external-race") env.Proc.Running = [new(707, "Codex", @"C:\Apps\Codex\Codex.exe", null, CodexProcessKind.DesktopApp)];
+
+        var result = await env.Facade.SwitchToApiProviderAsync(target.Id,
+            DoNothingOpts with { ManagedRestartConfirmed = true }, cancel.Token);
+
+        Assert.Equal(scenario == "rollback" ? TargetSwitchOutcome.RolledBack : TargetSwitchOutcome.AbortedProcessRemnant, result.Outcome);
+        Assert.Contains("was not reopened", result.Message);
+        Assert.Equal(original, File.ReadAllText(env.Paths.Codex.ConfigTomlPath));
+        Assert.True(transition.Disposed);
+        Assert.Equal(0, transition.Reopens);
+        Assert.False(env.Proc.CloseCalled);
+        Assert.Empty(env.Proc.Relaunched);
     }
 
     [Fact]

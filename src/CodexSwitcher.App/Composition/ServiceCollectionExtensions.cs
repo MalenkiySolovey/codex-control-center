@@ -134,7 +134,8 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<AccountCredentialService>(),
             sp.GetRequiredService<IFileSystem>(),
             sp.GetRequiredService<ISwitchboardCodexProcessRegistry>(),
-            sp.GetRequiredService<ApiUsageObservationCollector>()));
+            sp.GetRequiredService<ApiUsageObservationCollector>(),
+            sp.GetRequiredService<ICodexActiveTargetResolver>()));
         services.AddSingleton<IProcessManager>(sp =>
             new CodexProcessManager(sp.GetRequiredService<ISwitchboardCodexProcessRegistry>()));
         services.AddSingleton<ICodexCapabilityCache, CodexCapabilityCache>();
@@ -380,7 +381,11 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<IAuditLog>(),
             paths.Codex,
             modelCatalogService: sp.GetRequiredService<ICodexModelCatalogService>(),
-            runtimeModelCatalogVerifier: sp.GetRequiredService<ICodexRuntimeModelCatalogVerifier>()));
+            runtimeModelCatalogVerifier: sp.GetRequiredService<ICodexRuntimeModelCatalogVerifier>(),
+            profileRoutingProjection: new ApiProfileRoutingProjection(paths, sp.GetRequiredService<IFileSystem>(),
+                sp.GetRequiredService<IApiKeySecretStore>()),
+            acquireMainDesktopTransition: (target, confirmed, token) => sp.GetRequiredService<ICodexLaunchService>()
+                .AcquireMainDesktopSwitchGuardAsync(target, confirmed, token)));
 
         services.AddSingleton<ICodexTargetSwitchService>(sp => new CodexTargetSwitchService(
             sp.GetRequiredService<ISwitchPlanBuilder>(),

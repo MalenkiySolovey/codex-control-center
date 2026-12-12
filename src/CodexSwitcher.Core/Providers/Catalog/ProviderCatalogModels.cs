@@ -228,6 +228,10 @@ public sealed class RecipeResponseMapping
 
     [JsonPropertyName("models")]
     public JsonFieldMapping? Models { get; set; }
+
+    [JsonPropertyName("modelMetadata")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Llm.ProviderKit.Catalog.ModelMetadataMapping? ModelMetadata { get; set; }
 }
 
 public sealed class JsonFieldMapping

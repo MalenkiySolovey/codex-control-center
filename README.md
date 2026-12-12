@@ -33,7 +33,7 @@ Control Center stores credentials and optional per-account TOTP secrets locally 
 
 ### Per-chat switching, not global sign-in
 
-Global account/API switching and its hotkeys are deferred. The separate **Continue chat…** actions are also hidden. Their implementations are retained for future work and the in-chat selector; native Codex sign-in and sign-out are unchanged.
+The **Switch** buttons on eligible Control Center account/API cards change the global route. Automatic restart is unavailable when Control Center cannot verify primary-window ownership and idleness. The hot global switch inside Codex and the separate **Continue chat…** actions remain deferred. Native Codex sign-in and sign-out are unchanged.
 
 ### Live Rate-Limit Quota Monitoring
 - **Dynamic Quota Windows:** Supports arbitrary server-reported rate-limit windows, including standard 5-hour and 7-day quota windows, as well as single-window and custom duration limits.
@@ -75,6 +75,7 @@ Global account/API switching and its hotkeys are deferred. The separate **Contin
 - The checkbox on an account or API card controls availability for new managed work. An accepted run can finish on the connection that started it.
 - In a managed multi-provider window, the default connection affects new drafts. The chat selector changes the connection of the current draft or offers to transfer an idle chat. Each profile has its own `config.toml`. API profiles also have a `models.json` catalog.
 - Confirm an idle transfer to preserve one logical chat and its accessible history, project, name, and paused Goal. The original is archived after a compatible transfer. Provider-bound resources and opaque context checkpoints may prevent transfer. If a transfer cannot preserve the required context or state, the current chat stays on its original connection.
+- Launch Profiles do not live-link a second process to the primary Codex SQLite/history store. Profiles with the legacy option are preserved but cannot be relaunched in that mode. Chat transfer inside a managed window does not copy the primary workspace, its projects, or its Desktop metadata.
 
 ### Catalog-Driven API Providers
 - **HeJu API / JuAPI:** Registered OpenAI-compatible provider support with separate **Global** and **Hong Kong** routes.
@@ -193,7 +194,9 @@ Before an upgrade, stop managed sessions and use the tray's **Exit** command. Ba
 
 ### Main Codex
 
-Keep using the original `Codex.lnk` for the installed Store app. No companion shortcut is required or recommended. The previous **Main Codex window** entries are kept in settings for rollback, but are not offered in **Launch Profiles**. The experimental launcher is not evidence that a stock launch uses Control Center's per-chat routing.
+The original `Codex.lnk` remains the Native entry point for the installed Store app. Settings can create or update one owned `Codex (CCC).lnk` to open Managed mode with the same installed Store app, Electron user-data directory, and `%USERPROFILE%\.codex`. It does not create a Launch Profile or copy user data. Finish active work before changing modes. **Open Native** can request a normal Quit only for an owned, verified idle Managed session; otherwise it refuses. Quit Native normally before opening Managed. The original shortcut is never modified. CCC refuses to proceed when ownership is unverified; its activation gate does not serialize independent Store launches. Global connection Switch requires the main session to be closed in this build. Automatic restart into the previous mode is not yet supported.
+
+The current Store qualification is still incomplete for the physical native Send, PNG round-trip, and real-provider acceptance gates. The local candidate must not be treated as the stable `1.0.0` release until those gates pass.
 
 ---
 

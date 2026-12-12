@@ -387,7 +387,7 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
 
         try
         {
-            _paths?.GetCodexProfileFiles(profile.Id, api: true).EnsureConfiguration();
+            _paths?.GetCodexProfileFiles(profile.Id, api: true).EnsureConfiguration(profile.StableCodexProviderId);
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException)
         {
@@ -399,6 +399,8 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
         if (result.SaveAndSwitch)
         {
             await SwitchToApiProviderInternalAsync(profile);
+            TargetStateChanged?.Invoke(this, EventArgs.Empty);
+            return; // Keep the Switch result visible; the profile was already saved.
         }
 
         TargetStateChanged?.Invoke(this, EventArgs.Empty);
@@ -416,14 +418,14 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
             return;
         }
 
-        if (_settings.AlwaysConfirmSwitch && !await _ui.ConfirmSwitchToApiAsync(item.DisplayName, item.SelectedModel, item.SelectedRoute))
+        if (!await _ui.ConfirmSwitchToApiAsync(item.DisplayName, item.SelectedModel, item.SelectedRoute))
             return;
 
-        await SwitchToApiProviderInternalAsync(item.Profile);
+        await SwitchToApiProviderInternalAsync(item.Profile, primaryRestartConfirmed: true);
         TargetStateChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    private async Task<TargetSwitchResult?> SwitchToApiProviderInternalAsync(ApiProviderProfile profile)
+    private async Task<TargetSwitchResult?> SwitchToApiProviderInternalAsync(ApiProviderProfile profile, bool primaryRestartConfirmed = false)
     {
         TargetSwitchResult? result = null;
         await RunBusyAsync(Loc.BusySwitching(profile.Nickname), async () =>
@@ -432,9 +434,17 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
             {
                 result = await _targetSwitchService.SwitchToApiProviderAsync(
                     profile.Id,
-                    SwitchExecutionOptions.From(_settings));
+                    SwitchExecutionOptions.From(_settings) with
+                    {
+                        PrimaryRestartConfirmed = primaryRestartConfirmed,
+                        ManagedRestartConfirmed = primaryRestartConfirmed,
+                    });
 
-                if (result.Outcome is TargetSwitchOutcome.Success or TargetSwitchOutcome.SuccessWithReopenWarning or TargetSwitchOutcome.NoOp)
+                if (result.Outcome == TargetSwitchOutcome.SuccessWithReopenWarning)
+                {
+                    ShowInfo(Loc.SwitchReopenWarnTitle, result.Message, InfoBarSeverity.Warning);
+                }
+                else if (result.Outcome is TargetSwitchOutcome.Success or TargetSwitchOutcome.NoOp)
                 {
                     ShowInfo(Loc.SwitchedTitle, Loc.SwitchedMsg(profile.Nickname), InfoBarSeverity.Success);
                 }
@@ -464,21 +474,7 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
         var nextIndex = currentIndex >= 0 ? (currentIndex + 1) % routes.Count : 0;
         var nextRoute = routes[nextIndex];
 
-        item.Profile.SelectedRouteId = nextRoute.Id;
-        item.Profile.BaseUrl = nextRoute.BaseUrl;
-
-        _apiProviderStore.Save(item.Profile);
-
-        if (item.IsTargetActive)
-        {
-            await _targetSwitchService.SwitchApiRouteAsync(
-                item.Profile.Id,
-                nextRoute.Id,
-                nextRoute.BaseUrl,
-                SwitchExecutionOptions.From(_settings));
-        }
-
-        TargetStateChanged?.Invoke(this, EventArgs.Empty);
+        await ChangeApiRouteAsync(item, nextRoute.Id, nextRoute.BaseUrl);
     }
 
     [RelayCommand]
@@ -490,20 +486,14 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
         var route = item.Descriptor.Routes.FirstOrDefault(r => r.Id.Equals(routeId, StringComparison.OrdinalIgnoreCase));
         if (route is null || route.Id.Equals(item.Profile.SelectedRouteId, StringComparison.OrdinalIgnoreCase)) return;
 
-        item.Profile.SelectedRouteId = route.Id;
-        item.Profile.BaseUrl = route.BaseUrl;
+        await ChangeApiRouteAsync(item, route.Id, route.BaseUrl);
+    }
 
-        _apiProviderStore.Save(item.Profile);
-
-        if (item.IsTargetActive)
-        {
-            await _targetSwitchService.SwitchApiRouteAsync(
-                item.Profile.Id,
-                route.Id,
-                route.BaseUrl,
-                SwitchExecutionOptions.From(_settings));
-        }
-
+    private async Task ChangeApiRouteAsync(ApiProviderItemViewModel item, string routeId, string baseUrl)
+    {
+        var result = await _targetSwitchService.SwitchApiRouteAsync(item.Id, routeId, baseUrl, SwitchExecutionOptions.From(_settings));
+        if (result.Outcome != TargetSwitchOutcome.Success)
+            ShowInfo(Loc.SwitchFailedTitle, result.Message, InfoBarSeverity.Warning);
         TargetStateChanged?.Invoke(this, EventArgs.Empty);
     }
 

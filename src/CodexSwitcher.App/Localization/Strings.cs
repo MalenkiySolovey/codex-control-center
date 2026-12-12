@@ -114,6 +114,34 @@ public sealed class Strings
     public string TrayTooltipModeLabel => S("Informações no ícone da bandeja", "Tray icon tooltip");
     private string R(string ru, string en) => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("ru", StringComparison.OrdinalIgnoreCase) ? ru : en;
     public string CodexDesktopBalanceStatusLabel => R("Состояние индикатора", "Indicator status");
+    public string MainCodexSection => R("Основной Codex", "Main Codex");
+    public string MainCodexCreateShortcut => R("Создать или обновить ярлык", "Create or update shortcut");
+    public string MainCodexRemoveShortcut => R("Удалить ярлык CCC", "Remove CCC shortcut");
+    public string MainCodexShortcutRemoveConfirmation => R("Удалить только ярлык Codex (CCC) с рабочего стола?", "Remove only the Codex (CCC) desktop shortcut?");
+    public string MainCodexShortcutSaved => R("Ярлык Codex (CCC) обновлён.", "The Codex (CCC) shortcut is ready.");
+    public string MainCodexShortcutRemoved => R("Ярлык Codex (CCC) удалён.", "The Codex (CCC) shortcut was removed.");
+    public string MainCodexShortcutRefused => R("Не удалось изменить ярлык Codex (CCC). Чужой или изменённый ярлык не заменяется.", "Could not change the Codex (CCC) shortcut. Shortcuts not owned by this settings store are left untouched.");
+    public string MainCodexManagedMode => R("Управляемый (Multiplexer)", "Managed (Multiplexer)");
+    public string MainCodexNativeMode => R("Штатный (Codex.lnk)", "Native (Codex.lnk)");
+    public string MainCodexOpenManaged => R("Открыть Managed", "Open Managed");
+    public string MainCodexOpenNative => R("Открыть Native", "Open Native");
+    public string MainCodexModeConfirmation => R("Сменить режим основного Codex?", "Switch the main Codex mode?");
+    public string MainCodexConfirmNativeQuit => R(
+        "Если CCC подтвердит, что управляемый Codex бездействует, он штатно закроет его и откроет Native с теми же данными. Активные задачи и неподтверждённые сеансы CCC не закроет.",
+        "If CCC verifies that Managed Codex is idle, it will quit that session normally and open Native with the same data. CCC will not close active work or unverified sessions.");
+    public string MainCodexManagedQuitUnconfirmed => R(
+        "Штатный выход из Managed Codex не подтверждён. Другой режим не запущен. Если окно осталось открытым, завершите его штатной командой выхода.",
+        "Managed Codex did not confirm an orderly exit. No other mode was opened. If the window is still open, use its normal Quit command.");
+    public string MainCodexNativeActivationUnverified => R(
+        "Windows приняла запрос на запуск, но CCC не смог подтвердить окно штатного Codex. Проверьте, открылось ли оно, прежде чем запускать Codex снова.",
+        "Windows accepted the launch request, but CCC could not verify the Native Codex window. Check whether it opened before launching Codex again.");
+    public string MainCodexQuitBeforeSwitch => R("Завершите активные ходы и приостановите активные задачи. Затем штатно выйдите из основного Codex и повторите действие.", "Finish active turns and pause active tasks. Then quit the main Codex normally and retry.");
+    public string MainCodexQuitBeforeExit => R("CCC не отключил Multiplexer. Дождитесь окончания перехода или завершите работу и штатно выйдите из основного Codex. Затем повторите выход из CCC.", "Control Center did not disconnect the Multiplexer. Wait for the transition to finish, or finish your work and quit the main Codex normally, then exit Control Center again.");
+    public string MainCodexCancel => R("Отмена", "Cancel");
+    public string MainCodexNotDetected => R("Основное окно не обнаружено", "Main window not detected");
+    public string MainCodexStateUnverified => R("Владелец или состояние не подтверждены", "Owner or state not verified");
+    public string MainCodexTransition => R("Переход…", "Transitioning…");
+    public string MainCodexLaunchRefused => R("Основной Codex не запущен в управляемом режиме. Проверьте активное подключение и штатно закройте основное окно, если оно работает.", "Managed Codex was not opened. Check the active connection and quit the main Codex normally if it is running.");
     public string CodexDesktopBalanceStatusInvalidProfile => R("Профиль запуска изменился; перезапустите его, чтобы применить актуальную привязку API.", "The launch profile changed; relaunch it to apply its current API binding.");
     public string CodexDesktopBalanceStatusAmbiguousProfile => R("Найдено несколько процессов для профиля; подключение остановлено.", "Multiple processes matched this profile; attachment was stopped.");
     public string CodexDesktopBalanceStatusProviderUnavailable => R("Профиль API недоступен или архивирован.", "The API provider profile is unavailable or archived.");
@@ -187,7 +215,9 @@ public sealed class Strings
     public string LaunchProfileDesktopWarning => R(
         "Управляемая рабочая область требует поддерживаемой версии Codex Desktop.",
         "The managed workspace requires a supported Codex Desktop version.");
-    public string LaunchProfileShareChatsLabel => S("Compartilhar conversas com o Codex principal", "Share chats with main Codex");
+    public string LaunchProfileShareChatsDisabled => R(
+        "Устаревшее совместное хранилище отключено. Профиль и данные сохранены. Для изолированного запуска создайте новый профиль; история основного Codex не будет перенесена.",
+        "Legacy live sharing is disabled. The profile and its data were kept. Create a new profile for an isolated launch; the primary Codex history will not be transferred.");
     public string LaunchProfileManagedWorkspace => R("Управляемая рабочая область Codex", "Managed Codex workspace");
     public string LaunchProfileMultipleProviders => R("Несколько подключений в одном окне", "Multiple connections in one window");
     public string LaunchProfileUseForNewChats => R("Выбрать для новых чатов", "Use for new chats");
@@ -196,9 +226,6 @@ public sealed class Strings
     public string LaunchProfileManagedWorkspaceDescription => R(
         "Использует общее хранилище управляемых чатов. Проверенные изменения профиля применяются между ходами.",
         "Uses the shared managed chat store and applies validated profile changes between turns.");
-    public string LaunchProfileShareChatsDescription => S(
-        "Compartilha conversas ativas e arquivadas e o estado SQLite local do Codex com a pasta principal. Isso também pode compartilhar logs e memórias locais. Credenciais, configuração do provedor/modelo e dados do aplicativo Desktop continuam isolados. Perfis existentes com histórico próprio não são mesclados automaticamente.",
-        "Shares active and archived conversations and Codex's local SQLite state with the main home. This may also share local logs and memories. Credentials, provider/model configuration, and Desktop app data remain isolated. Existing profile-local history is not merged automatically.");
     public string LaunchProfileShareChatsRequiresWindowsLinks => S(
         "O Windows não permitiu criar os links de histórico necessários. Ative o Modo de Desenvolvedor ou conceda o direito de criar links simbólicos. Nenhum histórico existente foi substituído.",
         "Windows did not allow the required history links to be created. Enable Developer Mode or grant symbolic-link creation permission. No existing history was replaced.");
@@ -540,17 +567,20 @@ public sealed class Strings
     public string ApiBillingVerificationRequired => R("Обновите баланс и расход, чтобы проверить сохранённые данные для текущего ключа.",
         "Refresh balance and usage to verify the saved values for the current key.");
     public string ProfileConfigWaiting => R("Ожидает применения в запущенной сессии.", "Waiting to apply in the running session.");
-    public string ProfileConfigInvalid => R("Изменения не прошли проверку. Действует предыдущая ревизия.", "Validation failed. The previous revision is active.");
+    public string ProfileConfigInvalid => R("Изменения не прошли проверку.", "The configuration changes did not pass validation.");
     public string ProfileConfigBindingChanged => R("Изменилась авторизация или маршрут этого подключения.", "The authorization or route for this connection changed.");
     public string ProfileConfigRuntimeUnverified => R("Запущенный Codex не подтвердил применение ревизии.", "The running Codex has not verified the revision.");
     public string ProfileConfigRequiresNewDesktopSession => R("Для применения ревизии нужен новый сеанс Codex Desktop.", "Applying the revision requires a new Codex Desktop session.");
     public string ProfileConfigInactive => R("Файл используется при управляемом запуске Codex.", "Managed Codex launches use this file.");
+    public string ProfileConfigRequiresRelaunch => R("Для применения нужен новый запуск этого профиля.", "Relaunch this profile to apply the change.");
+    public string ProfileConfigValidated(string revision) => R($"Проверенная ревизия конфигурации: {revision}.", $"Validated configuration revision: {revision}.");
     public string ModelReasoningUltraWireEffort => R("Усилие API для нативного Ultra", "API effort used by native Ultra");
     public string ProfileConfigStarted(string revision) => R($"Активная ревизия конфигурации {revision}.", $"Active configuration revision {revision}.");
     public string ModelReasoningEdit => R("Усилия", "Reasoning");
     public string ModelReasoningSupported => R("Поддерживаемые значения через запятую", "Supported values separated by commas");
     public string ModelReasoningDefault => R("Усилие по умолчанию", "Default reasoning effort");
     public string ModelReasoningApply => R("Сохранить для модели", "Save for this model");
+    public string ModelReasoningReset => R("Сбросить к авто", "Reset to automatic");
     public string ModelReasoningInvalid => R("Укажите допустимые усилия и выберите значение по умолчанию из списка.",
         "Enter valid efforts and choose a default from that list.");
     public string ModelReasoningUnknown => R("Поддержка усилий неизвестна.", "Reasoning support is unknown.");
@@ -745,6 +775,16 @@ public sealed class Strings
     public string CredentialActiveBadge => S("Credencial ativa", "Credential active");
     public string ApiKeyRequired => S("Chave de API necessária", "API key required");
     public string SwitchToProvider => S("Alternar para provedor", "Switch to provider");
+    public string ApiSwitchDetails(string model, string route) => R($"Модель: {model}\nМаршрут: {route}", $"Model: {model}\nRoute: {route}");
+    public string ApiSwitchPrimaryRestartNotice => R(
+        "Если управляемый основной Codex открыт и в нём нет активной работы, CCC перезапустит его в том же режиме. Для обычного Codex может потребоваться штатный выход вручную. Отдельные экземпляры не затрагиваются.",
+        "If Managed main Codex is open and idle, CCC will reopen it in the same mode. Native Codex may need to be quit manually first. Separate instances are not affected.");
+    public string ManagedSwitchRestartNotice => R(
+        "CCC штатно перезапустит только управляемый основной Codex, если в нём нет активной работы. Подключения существующих чатов не изменятся.",
+        "CCC will reopen only Managed main Codex, and only if it is idle. Existing chats will keep their connections.");
+    public string GlobalSwitchSeparateAccountInUse => R(
+        "Это подключение используется в отдельном экземпляре Codex. Завершите его работу перед переключением.",
+        "This connection is in use by a separate Codex instance. Finish its work before switching.");
     public string SwitchToChatGpt => S("Alternar para ChatGPT", "Switch to ChatGPT");
     public string ContinueOn => R("Продолжить чат…", "Continue chat…");
     public string ContinueOnTooltip => R(

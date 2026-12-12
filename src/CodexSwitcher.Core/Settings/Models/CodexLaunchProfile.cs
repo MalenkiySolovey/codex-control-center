@@ -80,3 +80,7 @@ public sealed record CodexLaunchSession(
     public string RuntimeLabel => DesktopUserDataDirectory is not null ? "Main Codex Desktop" :
         RuntimeKind == CodexLaunchRuntimeKind.Desktop ? "Codex Desktop · Experimental" : "Codex CLI";
 }
+
+/// <summary>Separates a validated source from a revision confirmed in a running native worker.</summary>
+public sealed record CodexConnectionRevision(string SessionName, string? DesiredRevisionId,
+    string? RunningRevisionId, CodexProfileRevisionState State, bool RequiresRelaunch);

@@ -35,9 +35,13 @@ public sealed class FakeProcessManager : IProcessManager
 {
     public List<CodexProcessInfo> Running { get; set; } = [];
     public bool RemnantAfterClose { get; set; }
+    public bool PrimaryGracefulCloseSucceeds { get; set; } = true;
     public bool ThrowOnRelaunch { get; set; }
     public bool CloseCalled { get; set; }
     public int FindRunningCalls { get; private set; }
+    public bool PrimaryRestartVerified { get; set; } = true;
+
+    public bool CanRestartPrimary(CodexProcessInfo process) => PrimaryRestartVerified;
     public bool CloseDesktopGracefullyResult { get; set; } = true;
     public bool TryLaunchDesktopCalled { get; set; }
     public bool TryLaunchDesktopResult { get; set; } = true;
@@ -74,7 +78,7 @@ public sealed class FakeProcessManager : IProcessManager
     {
         CloseCalled = true;
         _closed = true;
-        return Task.FromResult(targets);
+        return Task.FromResult(PrimaryGracefulCloseSucceeds ? targets : []);
     }
 
     public Task<bool> CloseDesktopGracefullyAsync(

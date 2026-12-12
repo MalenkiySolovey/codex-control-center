@@ -87,6 +87,9 @@ public sealed class AccountDialogService : CommonDialogService, IAccountDialogSe
         var desktop = plan.DesktopToClose;
         var cli = plan.CliToClose;
 
+        if (plan.WillRestartManagedMain)
+            panel.Children.Add(DialogPresentationHelpers.SectionText(_loc.WillCloseReopen, _loc.ManagedSwitchRestartNotice));
+
         if (desktop.Count > 0)
         {
             var names = string.Join(", ", desktop.Select(p => p.ProcessName).Distinct(StringComparer.OrdinalIgnoreCase));
@@ -99,7 +102,7 @@ public sealed class AccountDialogService : CommonDialogService, IAccountDialogSe
             panel.Children.Add(DialogPresentationHelpers.SectionText(_loc.WillCloseCli, names));
         }
 
-        if (desktop.Count == 0 && cli.Count == 0)
+        if (desktop.Count == 0 && cli.Count == 0 && !plan.WillRestartManagedMain)
         {
             panel.Children.Add(new TextBlock
             {

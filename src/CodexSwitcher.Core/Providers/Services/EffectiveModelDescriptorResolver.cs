@@ -39,17 +39,18 @@ public sealed class EffectiveModelDescriptorResolver : IEffectiveModelDescriptor
             : null;
         var observedWindow = string.IsNullOrWhiteSpace(modelItem.ContextEvidence) ? null : modelItem.ContextWindow;
         var knownWindow = observedWindow ?? documentedWindow;
-        var requestedWindow = modelItem.UserOverrides?.ContextWindowTokens
-            ?? (isSelectedModel ? profile.ModelOverrides?.ContextWindowTokens : null)
+        // Native connection defaults are owned by config.toml. Only a model's
+        // explicit inventory override belongs in the generated models.json.
+        var modelOverrides = ApiProviderLegacyModelDefaults.IsInventoryProjection(profile, modelItem)
+            ? null : modelItem.UserOverrides;
+        var requestedWindow = modelOverrides?.ContextWindowTokens
             ?? modelItem.ContextWindow ?? knownWindow;
         var targetWindow = requestedWindow is { } requested && knownWindow is { } limit
             ? Math.Min(requested, limit)
             : requestedWindow;
 
-        var reasoningEffort = modelItem.UserOverrides?.ReasoningEffort
-            ?? (isSelectedModel ? profile.ModelOverrides?.ReasoningEffort : null)
-            ?? CodexReasoningEffort.Default;
-        var explicitEffort = reasoningEffort.ToNativeName();
+        var userEffort = modelOverrides?.ReasoningEffort ?? CodexReasoningEffort.Default;
+        var explicitEffort = userEffort.ToNativeName();
         var observation = modelItem.ObservedReasoning;
         var choice = modelItem.UserReasoning;
         var supported = choice?.SupportedEfforts ?? observation?.SupportedEfforts
@@ -60,18 +61,25 @@ public sealed class EffectiveModelDescriptorResolver : IEffectiveModelDescriptor
             throw new InvalidDataException("The user-defined reasoning choices conflict with the provider's advertised model capabilities.");
         }
 
-        var verbosity = modelItem.UserOverrides?.Verbosity
-            ?? (isSelectedModel ? profile.ModelOverrides?.Verbosity : null)
-            ?? CodexVerbosity.Default;
+        if (choice is null && observation is not null && explicitEffort is not null &&
+            !observation.SupportedEfforts.Contains(explicitEffort, StringComparer.Ordinal))
+        {
+            throw new InvalidDataException("The selected model does not support the requested reasoning effort.");
+        }
+
+        var verbosity = modelOverrides?.Verbosity ?? CodexVerbosity.Default;
         var policy = toolPolicy ?? EffectiveToolPolicy.Resolve(profile);
         return new EffectiveModelDescriptor(
-            slug, displayName, targetWindow, knownWindow, reasoningEffort, verbosity,
+            slug, displayName, targetWindow, knownWindow, userEffort, verbosity,
             policy.AllowCustomFreeformApplyPatch, policy.AllowToolSearch, policy.AllowHostedWebSearch,
             modelItem.Capabilities?.Vision.State is CapabilityEvidenceState.Documented or CapabilityEvidenceState.ProbePassed,
             SupportsStreaming: true, Priority: isSelectedModel ? 10 : 1)
         {
             SupportedReasoningEfforts = supported,
-            DefaultReasoningEffort = choice?.DefaultEffort ?? explicitEffort ?? observation?.DefaultEffort,
+            DefaultReasoningEffort = choice is null ? explicitEffort ?? observation?.DefaultEffort : choice.DefaultEffort,
+            ReasoningMetadataSource = choice is not null ? "user-override" :
+                explicitEffort is not null ? "model-override" :
+                observation is not null ? "provider-metadata" : "unknown",
             NativeUltraReasoning = modelItem.NativeUltraReasoning,
             Enabled = modelItem.Enabled && (modelItem.Availability != ModelAvailability.NotReported ||
                 modelItem.DiscoverySource is ModelDiscoverySource.Manual or ModelDiscoverySource.Mixed),
@@ -81,7 +89,9 @@ public sealed class EffectiveModelDescriptorResolver : IEffectiveModelDescriptor
     public Dictionary<string, object?> BuildCatalogEntry(EffectiveModelDescriptor descriptor, bool isLegacyRuntime = false)
     {
         ArgumentNullException.ThrowIfNull(descriptor);
-        var selected = descriptor.DefaultReasoningEffort ?? descriptor.ReasoningEffort.ToNativeName();
+        var selected = descriptor.SupportedReasoningEfforts is null
+            ? descriptor.DefaultReasoningEffort ?? descriptor.ReasoningEffort.ToNativeName()
+            : descriptor.DefaultReasoningEffort;
         var supported = descriptor.SupportedReasoningEfforts ?? (selected is null ? [] : new[] { selected });
         return CodexModelCatalog.BuildEntry(new CodexCatalogModel(
             descriptor.Slug, descriptor.DisplayName, supported, selected,

@@ -45,6 +45,9 @@ public sealed record CodexProcessInfo(
     string? Arguments,
     CodexProcessKind Kind)
 {
+    public DateTimeOffset? StartTimeUtc { get; init; }
+    public bool HasMainWindow { get; init; }
+    public bool IsResponding { get; init; }
     /// <summary>Só o app desktop é reabrível; CLI não; IDE nunca é tocada.</summary>
     public bool IsReopenable => Kind == CodexProcessKind.DesktopApp && !string.IsNullOrEmpty(ExecutablePath);
 

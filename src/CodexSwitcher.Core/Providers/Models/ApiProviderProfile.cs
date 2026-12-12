@@ -162,7 +162,7 @@ public sealed class ApiProviderProfile
         if (!string.IsNullOrWhiteSpace(effective))
         {
             ModelInventory ??= new ApiProviderModelInventory();
-            ModelInventory.EnsureSelectedModelMigrated(effective, overrides: ModelOverrides);
+            ModelInventory.EnsureSelectedModelMigrated(effective);
             ModelInventory.SelectedModel = effective;
         }
         else if (ModelInventory is not null)
@@ -193,7 +193,7 @@ public sealed class ApiProviderProfile
 
         if (!string.IsNullOrWhiteSpace(selectedModel))
         {
-            ModelInventory.EnsureSelectedModelMigrated(selectedModel, overrides: ModelOverrides);
+            ModelInventory.EnsureSelectedModelMigrated(selectedModel);
         }
     }
 

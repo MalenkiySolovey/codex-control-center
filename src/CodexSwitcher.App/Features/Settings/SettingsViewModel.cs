@@ -135,6 +135,72 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
     public string IndependenceStatement => Loc.IndependenceNotice;
     public string DataRootPath => _paths.Root;
 
+    private string _mainCodexStatus = Strings.Current.MainCodexStateUnverified;
+    public string MainCodexStatus
+    {
+        get => _mainCodexStatus;
+        private set => SetField(ref _mainCodexStatus, value);
+    }
+
+    public async Task RefreshMainCodexStateAsync()
+    {
+        var state = await Task.Run(() => _codexLaunchService?.ReadMainDesktopState());
+        MainCodexStatus = state switch
+        {
+            MainCodexDesktopState.Managed => Loc.MainCodexManagedMode,
+            MainCodexDesktopState.Transition => Loc.MainCodexTransition,
+            MainCodexDesktopState.NotDetected => Loc.MainCodexNotDetected,
+            _ => Loc.MainCodexStateUnverified,
+        };
+    }
+
+    public async Task OpenMainCodexModeAsync(bool managed)
+    {
+        if (_codexLaunchService is null) return;
+        MainCodexStatus = Loc.MainCodexTransition;
+        try
+        {
+            if (managed) await _codexLaunchService.OpenMainDesktopAsync();
+            else await _codexLaunchService.OpenNativeMainDesktopAsync();
+        }
+        catch (ManagedMainDesktopQuitUnconfirmedException)
+        {
+            StatusSeverity = InfoBarSeverity.Warning;
+            StatusMessage = Loc.MainCodexManagedQuitUnconfirmed;
+        }
+        catch (NativeCodexActivationUnverifiedException)
+        {
+            StatusSeverity = InfoBarSeverity.Warning;
+            StatusMessage = Loc.MainCodexNativeActivationUnverified;
+        }
+        catch (Exception error) when (error is InvalidOperationException or IOException or UnauthorizedAccessException or
+            System.ComponentModel.Win32Exception or NotSupportedException or TimeoutException)
+        {
+            StatusSeverity = InfoBarSeverity.Warning;
+            StatusMessage = managed ? Loc.MainCodexLaunchRefused : Loc.MainCodexQuitBeforeSwitch;
+        }
+        await RefreshMainCodexStateAsync();
+    }
+
+    public void ChangeMainCodexShortcut(bool createOrUpdate)
+    {
+        try
+        {
+            var shortcut = new MainCodexShortcut(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                _paths.Root, Environment.ProcessPath ?? throw new InvalidOperationException());
+            if (createOrUpdate) shortcut.CreateOrUpdate();
+            else shortcut.Remove();
+            StatusSeverity = InfoBarSeverity.Success;
+            StatusMessage = createOrUpdate ? Loc.MainCodexShortcutSaved : Loc.MainCodexShortcutRemoved;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or
+            System.Runtime.InteropServices.COMException or ArgumentException or NotSupportedException)
+        {
+            StatusSeverity = InfoBarSeverity.Warning;
+            StatusMessage = Loc.MainCodexShortcutRefused;
+        }
+    }
+
     private string _detectedExecutablePath = "Loading…";
     public string DetectedExecutablePath
     {

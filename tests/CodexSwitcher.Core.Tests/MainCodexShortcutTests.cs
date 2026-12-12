@@ -1,0 +1,118 @@
+using System.Runtime.InteropServices;
+using CodexSwitcher.App.Services;
+using CodexSwitcher.Core.Tests.TestSupport;
+
+namespace CodexSwitcher.Core.Tests;
+
+public sealed class MainCodexShortcutTests
+{
+    [Fact]
+    public void NativeShortcutIsUntouchedAndManagedLinkUsesExactPathsAfterUpdate()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var temp = new TempDir();
+        var desktop = Directory.CreateDirectory(temp.Combine("test desktop")).FullName;
+        var settings = Directory.CreateDirectory(temp.Combine("settings with spaces")).FullName;
+        var first = MakeExecutable(temp, "first install");
+        var second = MakeExecutable(temp, "second install");
+        File.WriteAllText(Path.Combine(settings, "settings.json"), "{}");
+        var native = Path.Combine(desktop, "Codex.lnk");
+        var companion = Path.Combine(desktop, "Codex (CCC).lnk");
+        File.WriteAllText(native, "untouched fixture");
+
+        new MainCodexShortcut(desktop, settings, first).CreateOrUpdate();
+        Assert.Equal((first, $"--open-main-codex \"{settings}\""), ReadShellLink(companion));
+        var updated = new MainCodexShortcut(desktop, settings, second);
+        updated.CreateOrUpdate();
+        Assert.Equal((second, $"--open-main-codex \"{settings}\""), ReadShellLink(companion));
+        updated.Remove();
+        Assert.False(File.Exists(companion));
+        Assert.Equal("untouched fixture", File.ReadAllText(native));
+    }
+
+    [Fact]
+    public void CollidingModifiedAndOtherStoreLinksAreNotReplacedOrRemoved()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var temp = new TempDir();
+        var desktop = Directory.CreateDirectory(temp.Combine("desktop")).FullName;
+        var settings = Directory.CreateDirectory(temp.Combine("settings")).FullName;
+        var other = Directory.CreateDirectory(temp.Combine("other settings")).FullName;
+        File.WriteAllText(Path.Combine(settings, "settings.json"), "{}");
+        File.WriteAllText(Path.Combine(other, "settings.json"), "{}");
+        var executable = MakeExecutable(temp, "installed");
+        var managed = new MainCodexShortcut(desktop, settings, executable);
+        var differentStore = new MainCodexShortcut(desktop, other, executable);
+        var link = Path.Combine(desktop, "Codex (CCC).lnk");
+        File.WriteAllText(link, "existing user file");
+
+        Assert.Throws<InvalidOperationException>(managed.CreateOrUpdate);
+        Assert.Throws<InvalidOperationException>(managed.Remove);
+        Assert.Equal("existing user file", File.ReadAllText(link));
+        File.Delete(link);
+        managed.CreateOrUpdate();
+        var original = File.ReadAllBytes(link);
+        Assert.Throws<InvalidOperationException>(differentStore.CreateOrUpdate);
+        Assert.Throws<InvalidOperationException>(differentStore.Remove);
+        Assert.Equal(original, File.ReadAllBytes(link));
+
+        File.AppendAllText(link, "external change");
+        var edited = File.ReadAllBytes(link);
+        Assert.Throws<InvalidOperationException>(managed.CreateOrUpdate);
+        Assert.Throws<InvalidOperationException>(managed.Remove);
+        Assert.Equal(edited, File.ReadAllBytes(link));
+    }
+
+    [Fact]
+    public void UpdateAndRemoveRefuseAFileThatCannotBeReservedForMutation()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var temp = new TempDir();
+        var desktop = Directory.CreateDirectory(temp.Combine("desktop")).FullName;
+        var settings = Directory.CreateDirectory(temp.Combine("settings")).FullName;
+        File.WriteAllText(Path.Combine(settings, "settings.json"), "{}");
+        var initial = new MainCodexShortcut(desktop, settings, MakeExecutable(temp, "first"));
+        var update = new MainCodexShortcut(desktop, settings, MakeExecutable(temp, "second"));
+        initial.CreateOrUpdate();
+
+        var link = Path.Combine(desktop, "Codex (CCC).lnk");
+        var receipt = Path.Combine(settings, "runtime-private", "main-codex-shortcut.sha256");
+        var original = File.ReadAllBytes(link);
+        var originalReceipt = File.ReadAllBytes(receipt);
+        using (File.Open(link, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            Assert.Throws<IOException>(update.CreateOrUpdate);
+            Assert.Throws<IOException>(update.Remove);
+            Assert.Equal(original, File.ReadAllBytes(link));
+            Assert.Equal(originalReceipt, File.ReadAllBytes(receipt));
+            Assert.Single(Directory.GetFiles(desktop));
+        }
+
+        update.CreateOrUpdate();
+        update.Remove();
+        Assert.Empty(Directory.GetFiles(desktop));
+    }
+
+    private static string MakeExecutable(TempDir temp, string directory)
+    {
+        var path = Path.Combine(Directory.CreateDirectory(temp.Combine(directory)).FullName, "CodexSwitchboard.exe");
+        File.WriteAllText(path, "not executed");
+        return path;
+    }
+
+    private static (string Target, string Arguments) ReadShellLink(string path)
+    {
+        var shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
+        object? link = null;
+        try
+        {
+            link = ((dynamic)shell).CreateShortcut(path);
+            return ((string)((dynamic)link!).TargetPath, (string)((dynamic)link).Arguments);
+        }
+        finally
+        {
+            if (link is not null) Marshal.FinalReleaseComObject(link);
+            Marshal.FinalReleaseComObject(shell);
+        }
+    }
+}

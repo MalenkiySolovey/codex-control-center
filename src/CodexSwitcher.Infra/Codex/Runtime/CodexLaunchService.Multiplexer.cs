@@ -172,15 +172,10 @@ public sealed partial class CodexLaunchService
             throw new InvalidDataException("This API connection has no published model catalog.");
         var command = new CodexCredentialCommand(_keyBrokerInstaller.EnsureInstalled(),
             ["--key-id", owner.ToString("D"), "--revision", keyRevision]);
+        ImportLegacyTransportTimings(files, provider);
+        ImportLegacyModelDefaults(files, provider);
         var route = BuildProfileRoute(provider, policy, command);
-        var modelEntry = provider.ModelInventory?.Models.FirstOrDefault(item => item.Slug == model);
-        var legacy = modelEntry?.UserOverrides ?? provider.ModelOverrides;
-        if (ApiProviderLegacyModelDefaults.CanImport(provider))
-        {
-            ImportLegacyModelDefaults(files, provider);
-            legacy = null;
-        }
-        var configuration = new CodexIsolatedConfig(model, route, legacy, catalog)
+        var configuration = new CodexIsolatedConfig(model, route, CatalogPath: catalog)
         {
             DesktopVersion = context.DesktopVersion,
         };
@@ -195,6 +190,11 @@ public sealed partial class CodexLaunchService
         CancellationToken cancellationToken)
     {
         using var accountLock = await _coordinator.LockAsync(files.ProfileId, cancellationToken).ConfigureAwait(false);
+        lock (_sync)
+        {
+            if (context.MainCodexHome is null && _mainDesktopSwitchAccounts.Contains(files.ProfileId))
+                throw new UnauthorizedAccessException("A global switch is in progress for this ChatGPT account.");
+        }
         if (_accountRegistry.Find(files.ProfileId) is not { MultiplexerEnabled: true } account ||
             !HasManagedAccountCredential(account, context.MainCodexHome) || IsUsedByIndependentAccountSession(files.ProfileId))
             throw new UnauthorizedAccessException("The selected ChatGPT account is unavailable.");
@@ -239,6 +239,14 @@ public sealed partial class CodexLaunchService
     {
         lock (_multiplexerDefaultSync)
         {
+            if (context.MainCodexHome is not null)
+            {
+                // Native and Managed start on the same global route. An older per-session
+                // default must not silently replace the active main credential on startup.
+                if (!profiles.Any(profile => profile.ProfileId == context.LaunchProfileId && profile.Enabled))
+                    throw new InvalidOperationException("The active main connection is no longer enabled for Multiplexer.");
+                return context.LaunchProfileId;
+            }
             var path = MultiplexerDefaultPath(context);
             CodexProfileFiles.ValidateLocalPath(path);
             Guid? selected = context.LaunchProfileId;

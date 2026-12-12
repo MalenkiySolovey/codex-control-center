@@ -242,7 +242,7 @@ public sealed class SwitchPlanBuilder : ISwitchPlanBuilder
         }
 
         var routing = _routingConfig.ReadRoutingState(_paths.ConfigTomlPath);
-        var isCurrentlyActive = routing.ManagedProviders.ContainsKey(profile.StableCodexProviderId);
+        var isCurrentlyActive = string.Equals(routing.ModelProvider, profile.StableCodexProviderId, StringComparison.OrdinalIgnoreCase);
 
         return new ApiRouteSwitchPlan(profile, routeId, newBaseUrl, isCurrentlyActive, options);
     }

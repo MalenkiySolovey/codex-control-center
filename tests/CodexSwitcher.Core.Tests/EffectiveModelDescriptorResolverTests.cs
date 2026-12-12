@@ -136,6 +136,86 @@ public sealed class EffectiveModelDescriptorResolverTests
     }
 
     [Fact]
+    public void ResolveDescriptor_ProfileDefaultsDoNotBecomeCatalogReasoningMetadata()
+    {
+        var resolver = new EffectiveModelDescriptorResolver();
+        var profile = new ApiProviderProfile
+        {
+            Id = Guid.NewGuid(),
+            BaseUrl = "https://api.example.com/v1",
+            SelectedModel = "catalog-default-is-unknown",
+            ModelOverrides = new CodexModelOverrides
+            {
+                ReasoningEffort = CodexReasoningEffort.High,
+                Verbosity = CodexVerbosity.High,
+            },
+        };
+
+        var descriptor = resolver.ResolveDescriptor(
+            new ApiProviderModelItem { Slug = profile.SelectedModel },
+            profile,
+            isSelectedModel: true);
+
+        Assert.Equal(CodexReasoningEffort.Default, descriptor.ReasoningEffort);
+        Assert.Equal(CodexVerbosity.Default, descriptor.Verbosity);
+        Assert.Equal("unknown", descriptor.ReasoningMetadataSource);
+        Assert.Empty(descriptor.SupportedReasoningEfforts!);
+        Assert.Null(descriptor.DefaultReasoningEffort);
+
+        profile.NormalizeSelectedModel();
+        var inventoryModel = Assert.Single(profile.ModelInventory!.Models);
+        Assert.Null(inventoryModel.UserOverrides);
+        // Legacy releases materialized these overrides in the model entry.
+        inventoryModel.UserOverrides = profile.ModelOverrides;
+        var migrated = resolver.ResolveDescriptor(inventoryModel, profile);
+        Assert.Equal("unknown", migrated.ReasoningMetadataSource);
+        Assert.False(resolver.BuildCatalogEntry(migrated).ContainsKey("default_reasoning_level"));
+    }
+
+    [Fact]
+    public void ResolveDescriptor_UsesCompatiblePerModelEffortOverObservedSuggestion()
+    {
+        var resolver = new EffectiveModelDescriptorResolver();
+        var profile = new ApiProviderProfile { BaseUrl = "https://api.example.com/v1" };
+        var model = new ApiProviderModelItem
+        {
+            Slug = "observed-model",
+            UserOverrides = new CodexModelOverrides { ReasoningEffort = CodexReasoningEffort.Low },
+            ObservedReasoning = new Llm.ProviderKit.Models.ModelReasoningCapabilities(
+                ["medium", "low"], "medium",
+                new(Llm.ProviderKit.Models.ModelCapabilityEvidenceState.Declared, "fixture", DateTimeOffset.UnixEpoch)),
+        };
+
+        var descriptor = resolver.ResolveDescriptor(model, profile);
+
+        Assert.Equal("model-override", descriptor.ReasoningMetadataSource);
+        Assert.Equal("low", descriptor.DefaultReasoningEffort);
+        Assert.Equal(["medium", "low"], descriptor.SupportedReasoningEfforts);
+    }
+
+    [Fact]
+    public void ResolveDescriptor_RejectsManualEffortOutsideObservedCapabilities()
+    {
+        var resolver = new EffectiveModelDescriptorResolver();
+        var profile = new ApiProviderProfile
+        {
+            Id = Guid.NewGuid(),
+            BaseUrl = "https://api.example.com/v1",
+            SelectedModel = "observed-model",
+        };
+        var model = new ApiProviderModelItem
+        {
+            Slug = profile.SelectedModel,
+            UserOverrides = new CodexModelOverrides { ReasoningEffort = CodexReasoningEffort.High },
+            ObservedReasoning = new Llm.ProviderKit.Models.ModelReasoningCapabilities(
+                ["low", "medium"], "medium",
+                new(Llm.ProviderKit.Models.ModelCapabilityEvidenceState.Declared, "fixture", DateTimeOffset.UtcNow)),
+        };
+
+        Assert.Throws<InvalidDataException>(() => resolver.ResolveDescriptor(model, profile));
+    }
+
+    [Fact]
     public void ApiProviderModelInventory_EnsureSelectedModelMigrated_CreatesEnabledItem()
     {
         var inventory = new ApiProviderModelInventory();

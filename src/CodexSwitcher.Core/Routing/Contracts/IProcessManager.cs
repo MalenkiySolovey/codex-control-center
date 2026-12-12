@@ -43,12 +43,15 @@ public interface IProcessManager
     /// <summary>Enumera processos do Codex em execução do usuário atual, já classificados.</summary>
     IReadOnlyList<CodexProcessInfo> FindRunningCodexProcesses();
 
+    /// <summary>True only when the manager can verify primary profile ownership and idleness for a restart.</summary>
+    bool CanRestartPrimary(CodexProcessInfo process) => false;
+
     /// <summary>Existe alguma CLI codex viva? Usado na verificação anti-corrida (§4.3 passo 4).</summary>
     bool AnyCodexCliRunning();
 
     /// <summary>
-    /// Fecha graciosamente (CloseMainWindow) e, após timeout, mata o que sobrar.
-    /// Retorna a lista efetivamente encerrada. Só processos <see cref="CodexProcessInfo.IsClosable"/>.
+    /// Requests a verified graceful close and reports only targets observed to exit.
+    /// The legacy method name is retained for compatibility; there is no kill fallback.
     /// </summary>
     Task<IReadOnlyList<CodexProcessInfo>> CloseGracefullyThenKillAsync(
         IReadOnlyList<CodexProcessInfo> targets,

@@ -58,6 +58,8 @@ public sealed record SwitchPlan(
     IReadOnlyList<CodexProcessInfo> ToReopen,
     bool HasActiveCliWork)
 {
+    public bool WillRestartManagedMain { get; init; }
+
     public IReadOnlyList<CodexProcessInfo> CliToClose =>
         ToClose.Where(p => p.Kind == CodexProcessKind.Cli).ToList();
 

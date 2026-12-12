@@ -591,10 +591,13 @@
                                                       IsChecked="{x:Bind MultiplexerEnabled, Mode=OneWay}"
                                                       ToolTipService.ToolTip="{x:Bind MultiplexerAvailabilityHint}"
                                                       Click="OnAccountAvailabilityClick" />
-                                            <!-- Keep the existing global switch handler and CanSwitch policy for future development. -->
                                             <Button Click="OnSwitchClick" Background="Transparent" Padding="6,3"
-                                                    Visibility="Collapsed">
-                                                <TextBlock Text="{x:Bind SwitchLabel}" FontSize="12" />
+                                                    Visibility="{x:Bind CanSwitch, Mode=OneWay, Converter={StaticResource BoolToVis}}"
+                                                    ToolTipService.ToolTip="{x:Bind SwitchLabel}">
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <FontIcon Glyph="&#xE8AB;" FontSize="13" />
+                                                    <TextBlock Text="{x:Bind SwitchLabel}" FontSize="12" />
+                                                </StackPanel>
                                             </Button>
                                             <Border VerticalAlignment="Center" Padding="10,6"
                                                 CornerRadius="{StaticResource ControlCornerRadius}"
@@ -1003,10 +1006,14 @@
                                                 </StackPanel>
                                             </Button>
 
-                                            <!-- The global API switch is hidden. Retain its handler and eligibility for future development. -->
                                             <Button Click="OnSwitchApiClick" Background="Transparent" Padding="6,3"
-                                                    Visibility="Collapsed" IsEnabled="{x:Bind CanSwitch, Mode=OneWay}">
-                                                <TextBlock Text="{x:Bind SwitchLabel}" FontSize="12" />
+                                                    Visibility="{x:Bind CanSwitch, Mode=OneWay, Converter={StaticResource BoolToVis}}"
+                                                    IsEnabled="{x:Bind CanSwitch, Mode=OneWay}"
+                                                    ToolTipService.ToolTip="{x:Bind SwitchLabel}">
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <FontIcon Glyph="&#xE8AB;" FontSize="13" />
+                                                    <TextBlock Text="{x:Bind SwitchLabel}" FontSize="12" />
+                                                </StackPanel>
                                             </Button>
 
                                             <!-- More Options Menu -->
@@ -1289,13 +1296,6 @@
                             <ComboBoxItem Content="Codex CLI" />
                             <ComboBoxItem Content="Codex Desktop (experimental)" />
                         </ComboBox>
-                        <StackPanel Spacing="8">
-                            <CheckBox Content="{x:Bind Loc.LaunchProfileShareChatsLabel}"
-                                      IsChecked="{x:Bind ViewModel.LaunchProfiles.ShareChatsWithMainCodex, Mode=TwoWay}"
-                                      ToolTipService.ToolTip="{x:Bind Loc.LaunchProfileShareChatsDescription}" />
-                            <TextBlock Text="{x:Bind Loc.LaunchProfileShareChatsDescription}"
-                                       TextWrapping="Wrap" FontSize="11" Opacity="0.7" />
-                        </StackPanel>
                         <CheckBox Content="{x:Bind Loc.LaunchProfileManagedWorkspace}"
                                   IsChecked="{x:Bind ViewModel.LaunchProfiles.UseManagedWorkspace, Mode=TwoWay}"
                                   ToolTipService.ToolTip="{x:Bind Loc.LaunchProfileManagedWorkspaceDescription}"
