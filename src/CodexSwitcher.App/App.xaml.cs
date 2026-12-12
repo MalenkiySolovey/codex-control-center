@@ -83,15 +83,19 @@ public partial class App : Application
 
     internal async Task HandleShortcutAsync()
     {
-        if (_host is null || !Program.ConsumeMainDesktopRequest())
+        if (_host is null || _window is null || !Program.HasMainDesktopRequest)
         {
             return;
         }
 
         var cancellationToken = _host.Services.GetRequiredService<IAppLifetime>().ApplicationStopping;
-        StartupTracer.Instance.RecordDiagnosticEvent("MainShortcutOpening");
         try
         {
+            // The shell loads and reconciles the saved account registry after Window.Activate.
+            // The main launcher must not resolve the active route against that uninitialized registry.
+            await _window.ShellRoot.EnsureInitialLoadAsync().WaitAsync(cancellationToken);
+            if (!Program.ConsumeMainDesktopRequest()) return;
+            StartupTracer.Instance.RecordDiagnosticEvent("MainShortcutOpening");
             await _host.Services.GetRequiredService<ICodexLaunchService>()
                 .OpenMainDesktopAsync(cancellationToken)
                 .ConfigureAwait(true);
@@ -101,7 +105,7 @@ public partial class App : Application
         {
             // Host shutdown takes precedence over shortcut activation.
         }
-        catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException or NotSupportedException or System.ComponentModel.Win32Exception)
+        catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException or NotSupportedException or TimeoutException or System.ComponentModel.Win32Exception)
         {
             StartupTracer.Instance.RecordDiagnosticEvent("MainShortcutRefused", exception.GetType().Name);
             var loc = Localization.Strings.Current;

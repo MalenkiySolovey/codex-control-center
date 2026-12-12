@@ -232,13 +232,18 @@ public sealed partial class ShellView : UserControl
         }
     }
 
+    private Task? _initialLoad;
+
+    // UI-thread only: both Window activation and Loaded can reach this before the first frame.
+    internal Task EnsureInitialLoadAsync() => _initialLoad ??= ViewModel.LoadCommand.ExecuteAsync(null);
+
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         StartupTracer.Instance.RecordMilestone("T11:ShellLoaded");
         Loaded -= OnLoaded;
         if (ViewModel is not null)
         {
-            await ViewModel.LoadCommand.ExecuteAsync(null);
+            await EnsureInitialLoadAsync();
         }
 
         if (DispatcherQueue.HasThreadAccess)

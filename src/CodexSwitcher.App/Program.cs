@@ -100,6 +100,8 @@ public static class Program
         return ResolveMainDesktopRequest(args);
     }
 
+    internal static bool HasMainDesktopRequest => Volatile.Read(ref _mainDesktopRequested) != 0;
+
     internal static bool ConsumeMainDesktopRequest() => Interlocked.Exchange(ref _mainDesktopRequested, 0) != 0;
 
     public static string ResolveSingleInstanceKey(string? configuredAppHome, string defaultAppHome)
