@@ -23,6 +23,26 @@
         <ScrollViewer Grid.Row="1" Padding="24,8,24,24">
             <StackPanel Spacing="24" MaxWidth="600" HorizontalAlignment="Left">
 
+                <!-- Status Feedback InfoBar -->
+                <InfoBar IsOpen="{x:Bind ViewModel.HasStatus, Mode=OneWay}"
+                         Severity="{x:Bind ViewModel.StatusSeverity, Mode=OneWay}"
+                         Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
+                         IsClosable="True" />
+
+                <StackPanel Spacing="8">
+                    <TextBlock Text="{x:Bind ViewModel.Loc.MainCodexSection}" FontSize="16" FontWeight="SemiBold" />
+                    <TextBlock Text="{x:Bind ViewModel.Loc.MainCodexExplanation}" TextWrapping="Wrap" Opacity="0.85" />
+                    <TextBlock Text="{x:Bind ViewModel.MainCodexStatus, Mode=OneWay}" TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Content="{x:Bind ViewModel.Loc.MainCodexOpenManaged}" Click="OnOpenManagedMainCodexClick" />
+                        <Button Content="{x:Bind ViewModel.Loc.MainCodexOpenNative}" Click="OnOpenNativeMainCodexClick" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Content="{x:Bind ViewModel.Loc.MainCodexCreateShortcut}" Click="OnSaveMainCodexShortcutClick" />
+                        <Button Content="{x:Bind ViewModel.Loc.MainCodexRemoveShortcut}" Click="OnRemoveMainCodexShortcutClick" />
+                    </StackPanel>
+                </StackPanel>
+
                 <!-- About Card -->
                 <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
@@ -42,30 +62,11 @@
                         <TextBlock Text="{x:Bind ViewModel.IndependenceStatement}" TextWrapping="Wrap" Opacity="0.65" FontSize="12" FontStyle="Italic" />
 
                         <StackPanel Orientation="Horizontal" Spacing="16">
-                            <HyperlinkButton Content="GitHub Repository" NavigateUri="{x:Bind ViewModel.RepositoryUrl}" />
+                            <HyperlinkButton Content="GitHub" NavigateUri="{x:Bind ViewModel.RepositoryUrl}" />
                             <TextBlock Text="{x:Bind ViewModel.LicenseNotice}" VerticalAlignment="Center" Opacity="0.6" FontSize="12" />
                         </StackPanel>
                     </StackPanel>
                 </Border>
-
-                <!-- Status Feedback InfoBar -->
-                <InfoBar IsOpen="{x:Bind ViewModel.HasStatus, Mode=OneWay}"
-                         Severity="{x:Bind ViewModel.StatusSeverity, Mode=OneWay}"
-                         Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
-                         IsClosable="True" />
-
-                <StackPanel Spacing="8">
-                    <TextBlock Text="{x:Bind ViewModel.Loc.MainCodexSection}" FontSize="16" FontWeight="SemiBold" />
-                    <TextBlock Text="{x:Bind ViewModel.MainCodexStatus, Mode=OneWay}" TextWrapping="Wrap" />
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button Content="{x:Bind ViewModel.Loc.MainCodexOpenManaged}" Click="OnOpenManagedMainCodexClick" />
-                        <Button Content="{x:Bind ViewModel.Loc.MainCodexOpenNative}" Click="OnOpenNativeMainCodexClick" />
-                    </StackPanel>
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button Content="{x:Bind ViewModel.Loc.MainCodexCreateShortcut}" Click="OnSaveMainCodexShortcutClick" />
-                        <Button Content="{x:Bind ViewModel.Loc.MainCodexRemoveShortcut}" Click="OnRemoveMainCodexShortcutClick" />
-                    </StackPanel>
-                </StackPanel>
 
                 <!-- Legacy Migration Card (visible when detected) -->
                 <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"

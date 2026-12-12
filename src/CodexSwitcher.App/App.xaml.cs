@@ -89,11 +89,13 @@ public partial class App : Application
         }
 
         var cancellationToken = _host.Services.GetRequiredService<IAppLifetime>().ApplicationStopping;
+        StartupTracer.Instance.RecordDiagnosticEvent("MainShortcutOpening");
         try
         {
             await _host.Services.GetRequiredService<ICodexLaunchService>()
                 .OpenMainDesktopAsync(cancellationToken)
                 .ConfigureAwait(true);
+            StartupTracer.Instance.RecordDiagnosticEvent("MainShortcutOpened");
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -101,9 +103,10 @@ public partial class App : Application
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException or NotSupportedException or System.ComponentModel.Win32Exception)
         {
+            StartupTracer.Instance.RecordDiagnosticEvent("MainShortcutRefused", exception.GetType().Name);
+            var loc = Localization.Strings.Current;
             _host.Services.GetRequiredService<IAppNotificationService>().ShowError(
-                "Could not open the main Codex window",
-                "Check the main Desktop profile and whether Codex is already open or managed by another Control Center. Use your original Codex shortcut for a regular launch.");
+                loc.MainCodexSection, loc.MainCodexLaunchRefused);
             MainWindowInstance?.BringToFront();
         }
     }

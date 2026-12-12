@@ -115,6 +115,9 @@ public sealed class Strings
     private string R(string ru, string en) => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("ru", StringComparison.OrdinalIgnoreCase) ? ru : en;
     public string CodexDesktopBalanceStatusLabel => R("Состояние индикатора", "Indicator status");
     public string MainCodexSection => R("Основной Codex", "Main Codex");
+    public string MainCodexExplanation => R(
+        "Ярлык Codex (CCC) открывает основной Codex с переключением подключений в чатах. Обычный ярлык запускает Codex без CCC. Оба режима используют одни и те же проекты и историю.",
+        "Codex (CCC) opens your main Codex with per-chat connection switching. The original shortcut opens Codex without CCC. Both modes use the same projects and history.");
     public string MainCodexCreateShortcut => R("Создать или обновить ярлык", "Create or update shortcut");
     public string MainCodexRemoveShortcut => R("Удалить ярлык CCC", "Remove CCC shortcut");
     public string MainCodexShortcutRemoveConfirmation => R("Удалить только ярлык Codex (CCC) с рабочего стола?", "Remove only the Codex (CCC) desktop shortcut?");
@@ -597,15 +600,15 @@ public sealed class Strings
     public string BusyExporting => S("Exportando contas...", "Exporting accounts...");
 
     // Configurações e Sobre
-    public string SettingsButton => S("Configurações", "Settings");
-    public string SettingsButtonTooltip => S("Configurações e diagnóstico do sistema", "Settings and system diagnostics");
-    public string SettingsTitle => S("Configurações e Sobre", "Settings & About");
-    public string AppDescription => S(
+    public string SettingsButton => R("Настройки", S("Configurações", "Settings"));
+    public string SettingsButtonTooltip => R("Настройки и диагностика", S("Configurações e diagnóstico do sistema", "Settings and system diagnostics"));
+    public string SettingsTitle => R("Настройки и сведения о программе", S("Configurações e Sobre", "Settings & About"));
+    public string AppDescription => R("Управляйте аккаунтами Codex, переключайте подключения и следите за лимитами.", S(
         "Aplicativo Windows nativo para gerenciar contas do Codex, alternar credenciais com segurança e monitorar cotas.",
-        "Native Windows app to securely manage multiple Codex accounts, switch active credentials, and monitor rate limits.");
-    public string IndependenceNotice => S(
+        "Native Windows app to securely manage multiple Codex accounts, switch active credentials, and monitor rate limits."));
+    public string IndependenceNotice => R("Независимый проект с открытым исходным кодом. OpenAI не участвует в разработке и поддержке проекта.", S(
         "Projeto independente de código aberto. Não afiliado, endossado ou suportado pela OpenAI.",
-        "Independent open-source project. Not affiliated with, endorsed by, or supported by OpenAI.");
+        "Independent open-source project. Not affiliated with, endorsed by, or supported by OpenAI."));
     public string CodexRuntimeSection => S("Ambiente de Execução do Codex", "Codex Runtime Environment");
     public string DetectedRuntimeLabel => S("Executável detectado:", "Detected executable:");
     public string RuntimeVersionLabel => S("Versão detectada:", "Detected version:");
