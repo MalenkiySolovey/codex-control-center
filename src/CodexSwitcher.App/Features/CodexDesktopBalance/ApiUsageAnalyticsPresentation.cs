@@ -34,12 +34,21 @@ internal static class ApiUsageAnalyticsPresentation
         var scope = snapshot.LogicalThreadId.HasValue ? Text("Chat connection", "Подключение чата") :
             pinnedDraft ? Text("Draft connection", "Подключение черновика") :
             globalDefault ? Text("Default connection", "Подключение по умолчанию") : Text("API profile", "Профиль API");
-        var observed = snapshot.Billing?.ObservedAt;
+        var billing = snapshot.Billing;
+        var observed = billing?.ObservedAt;
         var status = !snapshot.Enabled ? Text("Disabled · saved observations", "Отключено · сохранённые наблюдения") :
-            observed is { } last && now - last > CodexDesktopBalancePresentationMapper.StaleAfter ? Text("Saved · stale", "Сохранено · устарело") :
-            snapshot.Billing is { } billing ? MetricState(billing.Availability) : unknown;
-        if (observed is { } at && at != default) status += $" · {Date(at)}";
-        var metrics = snapshot.Billing?.Metrics ?? [];
+            snapshot.CredentialRevision is null ? Text("API key unavailable", "Ключ API недоступен") :
+            billing is null ? Text("No billing observations", "Нет наблюдений по оплате и квоте") : MetricState(billing.Availability);
+        var metrics = billing?.Metrics ?? [];
+        if (metrics.Any(metric => metric.Value.HasValue || metric.IsUnlimited) && observed is { } at && at != default)
+        {
+            var stale = now - at > CodexDesktopBalancePresentationMapper.StaleAfter ||
+                metrics.Any(metric => metric.Availability == ProviderMetricAvailability.Stale);
+            if (stale) status += " · " + Text("Saved values are stale", "Сохранённые значения устарели");
+            status += $" · {Text("Observed", "Данные на")} {Date(at)}";
+        }
+        if (billing is { LastAttemptAt: var attemptedAt } && attemptedAt != default)
+            status += $" · {Text("Last refresh attempt", "Последняя попытка обновления")} {Date(attemptedAt)}";
 
         var key = metrics.Where(metric => metric.Scope == ProviderMetricScope.ApiKey && metric.Period is null)
             .Select(MetricRow).Where(row => row is not null).Cast<CodexDesktopNativeUsageRow>().Take(9).ToList();
@@ -52,8 +61,8 @@ internal static class ApiUsageAnalyticsPresentation
         if (wallet.Count == 0) wallet.Add(new(Text("Account balance", "Баланс аккаунта"), StateOrUnknown(snapshot.Billing?.BalanceAvailability)));
         var summary = new List<ApiUsageAnalyticsSection>
         {
-            new(Text("API key", "Ключ API"), null, key),
-            new(Text("Account wallet", "Баланс аккаунта"), null, wallet),
+            new(Text("API key", "Ключ API"), Text("Current quota and totals", "Текущая квота и итоги"), key),
+            new(Text("Account wallet", "Баланс аккаунта"), Text("Current balance", "Текущий баланс"), wallet),
         };
         var other = metrics.Where(metric => metric.Scope == ProviderMetricScope.Unknown ||
                 metric.Scope == ProviderMetricScope.Account && metric.Kind == ProviderMetricKind.Spending)
@@ -89,8 +98,7 @@ internal static class ApiUsageAnalyticsPresentation
             if (history is null)
             {
                 var note = snapshot.AccountHistory.IsConfigured
-                    ? StateOrUnknown(snapshot.AccountHistory.LastIssue == ProviderUsageHistoryIssue.Unauthorized
-                        ? ProviderMetricAvailability.Unauthorized : ProviderMetricAvailability.Unavailable)
+                    ? HistoryIssue(snapshot.AccountHistory.LastIssue) ?? Text("No history observations", "Нет наблюдений по истории")
                     : Text("No authorized provider history for this connection", "История провайдера для подключения недоступна");
                 sections.Add(new(Text("Provider account history", "История аккаунта у провайдера"), note, []));
             }
@@ -99,9 +107,8 @@ internal static class ApiUsageAnalyticsPresentation
                 var start = history.Period.End.AddDays(-days);
                 var coverage = history.Period.Start > start || history.Availability != ProviderMetricAvailability.Live
                     ? Text("Partial", "Неполные данные") : Text("Reported", "Данные провайдера");
-                if (snapshot.AccountHistory.IsStale) coverage += " · " + Text("Saved", "Сохранено");
-                if (snapshot.AccountHistory.LastIssue is ProviderUsageHistoryIssue.Throttled)
-                    coverage += " · " + Text("Refresh throttled", "Провайдер ограничил частоту обновления");
+                if (snapshot.AccountHistory.IsStale) coverage += " · " + Text("Saved · stale", "Сохранено · устарело");
+                if (HistoryIssue(snapshot.AccountHistory.LastIssue) is { } issue) coverage += " · " + issue;
                 var records = history.Records.Where(record => record.OccurredAt >= start).ToArray();
                 var totals = ProviderUsageAggregation.Sum(records);
                 var rows = new List<CodexDesktopNativeUsageRow>();
@@ -138,6 +145,10 @@ internal static class ApiUsageAnalyticsPresentation
                     ? local.Sum(record => (decimal)record.Measured.CacheWriteInput!.Value) : null);
                 AddTokens(localRows, Text("Reasoning output tokens", "Выходные токены рассуждения"), local.Sum(record => (decimal)record.Measured.ReasoningOutput));
                 localRows.Add(new(Text("Model", "Модель"), Text("Unreported by Codex", "Codex не передал модель")));
+            }
+            else
+            {
+                localRows.Add(new(Text("Tokens", "Токены"), Text("No observations for this period", "Нет наблюдений за этот период")));
             }
 
             var localNote = snapshot.Collection is { } collection
@@ -198,8 +209,20 @@ internal static class ApiUsageAnalyticsPresentation
             ProviderMetricAvailability.Stale or ProviderMetricAvailability.Cached => Text("Saved", "Сохранено"),
             ProviderMetricAvailability.Unsupported => Text("Unsupported", "Не поддерживается"),
             ProviderMetricAvailability.Unauthorized => Text("Authorization unavailable", "Авторизация недоступна"),
-            ProviderMetricAvailability.InvalidResponse or ProviderMetricAvailability.Unavailable => unavailable,
+            ProviderMetricAvailability.InvalidResponse => Text("Invalid provider response", "Некорректный ответ провайдера"),
+            ProviderMetricAvailability.Unavailable => unavailable,
             _ => unknown,
+        };
+
+        string? HistoryIssue(ProviderUsageHistoryIssue issue) => issue switch
+        {
+            ProviderUsageHistoryIssue.None => null,
+            ProviderUsageHistoryIssue.Unsupported => Text("Not supported", "Не поддерживается"),
+            ProviderUsageHistoryIssue.Unauthorized => Text("Authorization unavailable", "Авторизация недоступна"),
+            ProviderUsageHistoryIssue.Throttled => Text("Refresh throttled", "Провайдер ограничил частоту обновления"),
+            ProviderUsageHistoryIssue.InvalidResponse => Text("Invalid provider response", "Некорректный ответ провайдера"),
+            ProviderUsageHistoryIssue.Unavailable => unavailable,
+            _ => Text("Incomplete provider history", "Неполная история провайдера"),
         };
     }
 

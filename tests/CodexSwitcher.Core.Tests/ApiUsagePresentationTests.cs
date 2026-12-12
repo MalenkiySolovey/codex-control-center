@@ -9,6 +9,58 @@ namespace CodexSwitcher.Core.Tests;
 
 public sealed class ApiUsagePresentationTests
 {
+    [Theory]
+    [InlineData(false, "API key unavailable")]
+    [InlineData(true, "No billing observations")]
+    public void NoBillingObservationDoesNotImplyZeroOrUnlimited(bool hasCredential, string status)
+    {
+        var now = DateTimeOffset.UnixEpoch.AddDays(100);
+        var snapshot = new ApiUsageAnalyticsSnapshot(new ApiProviderProfile(), hasCredential ? "key" : null,
+            true, null, null, new(false, false, null, false, ProviderUsageHistoryIssue.None), null, []);
+
+        var report = ApiUsageAnalyticsPresentation.Create(snapshot, now, russian: false);
+
+        Assert.Equal(status, report.Status);
+        Assert.All(report.Summary, section => Assert.Equal("Unknown", Assert.Single(section.Rows).Value));
+        var local = Assert.Single(report.Periods[0].Sections, section => section.Title == "Locally observed Codex tokens");
+        Assert.Equal("Local collection is off", local.Note);
+        Assert.Equal("No observations for this period", Assert.Single(local.Rows).Value);
+    }
+
+    [Fact]
+    public void FailedRefreshShowsStaleQuotaWithSeparateObservationAndAttemptTimes()
+    {
+        var now = new DateTimeOffset(2026, 12, 3, 10, 0, 0, TimeSpan.Zero);
+        var billing = new ProviderBillingSnapshot
+        {
+            Availability = ProviderMetricAvailability.InvalidResponse,
+            BalanceAvailability = ProviderMetricAvailability.Unsupported,
+            ObservedAt = now.AddDays(-1),
+            LastAttemptAt = now,
+            Metrics = [new ProviderMetric
+            {
+                Kind = ProviderMetricKind.QuotaRemaining,
+                Scope = ProviderMetricScope.ApiKey,
+                Unit = ProviderMetricUnit.Provider("quota-units"),
+                Value = 42,
+                Availability = ProviderMetricAvailability.Stale,
+            }],
+        };
+        var snapshot = new ApiUsageAnalyticsSnapshot(new ApiProviderProfile(), "key", true, null, billing,
+            new(true, true, null, false, ProviderUsageHistoryIssue.Unauthorized), null, []);
+
+        var report = ApiUsageAnalyticsPresentation.Create(snapshot, now, russian: false);
+
+        Assert.Contains("Invalid provider response", report.Status);
+        Assert.Contains("Saved values are stale", report.Status);
+        Assert.Contains("Observed 2026-12-02 10:00 UTC", report.Status);
+        Assert.Contains("Last refresh attempt 2026-12-03 10:00 UTC", report.Status);
+        Assert.Equal("42 quota-units · Saved", Assert.Single(report.Summary[0].Rows).Value);
+        Assert.Equal("Unsupported", Assert.Single(report.Summary[1].Rows).Value);
+        Assert.Equal("Authorization unavailable",
+            Assert.Single(report.Periods[0].Sections, section => section.Title == "Provider account history").Note);
+    }
+
     [Fact]
     public void PeriodsShowWalletCurrenciesProviderRefundsAndLocalTokenCountsIndependently()
     {
