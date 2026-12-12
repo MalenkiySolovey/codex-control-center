@@ -324,6 +324,23 @@ public sealed class CodexModelCatalogServiceTests
     }
 
     [Fact]
+    public void DesktopProfileCatalog_ReusesTheStoreRuntimeForPublicationAndReads()
+    {
+        using var temp = new TempDir();
+        var paths = new AppPaths(temp.Root);
+        var service = new CodexModelCatalogService(_fs, paths, new FakeRuntimeResolver("0.120.0"), null, null);
+        var profile = new ApiProviderProfile { Id = Guid.NewGuid(), Nickname = "Test Provider", SelectedModel = "test-model" };
+        var desktop = new CodexCatalogRuntime(string.Empty, "0.177.1", new string('d', 64));
+
+        var catalog = service.EnsureProfileModelCatalog(profile, runtime: desktop);
+
+        Assert.NotNull(catalog);
+        Assert.Contains(new string('d', 12), catalog);
+        Assert.Equal(catalog, service.FindPublishedProfileModelCatalog(profile, runtime: desktop));
+        Assert.Null(service.FindPublishedProfileModelCatalog(profile));
+    }
+
+    [Fact]
     public void EnsureProfileModelCatalog_GeneratesEachKnownApiProfileOwnCompleteEnabledInventory()
     {
         using var temp = new TempDir();

@@ -4,6 +4,8 @@ using CodexSwitcher.Core.Providers.Models;
 
 namespace CodexSwitcher.Core.Routing.Contracts;
 
+public sealed record CodexCatalogRuntime(string ExecutablePath, string Version, string Sha256);
+
 /// <summary>
 /// Service responsible for producing version-compatible custom model catalog files
 /// for external models whose context window exceeds Codex's fallback ceiling (~272k tokens)
@@ -31,8 +33,10 @@ public interface ICodexModelCatalogService
         string? modelSlug = null,
         long? contextWindowTokens = null,
         CodexModelOverrides? modelOverrides = null,
-        EffectiveToolPolicy? toolPolicy = null);
+        EffectiveToolPolicy? toolPolicy = null,
+        CodexCatalogRuntime? runtime = null);
 
     /// <summary>Finds the previously verified immutable catalog backing this profile's canonical file.</summary>
-    string? FindPublishedProfileModelCatalog(ApiProviderProfile profile, EffectiveToolPolicy? toolPolicy = null) => null;
+    string? FindPublishedProfileModelCatalog(ApiProviderProfile profile, EffectiveToolPolicy? toolPolicy = null,
+        CodexCatalogRuntime? runtime = null) => null;
 }

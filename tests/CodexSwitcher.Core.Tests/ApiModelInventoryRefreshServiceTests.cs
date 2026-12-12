@@ -166,7 +166,8 @@ public sealed class ApiModelInventoryRefreshServiceTests
             string? modelSlug = null,
             long? contextWindowTokens = null,
             CodexModelOverrides? modelOverrides = null,
-            EffectiveToolPolicy? toolPolicy = null)
+            EffectiveToolPolicy? toolPolicy = null,
+            CodexCatalogRuntime? runtime = null)
         {
             ProfileCatalogCalls++;
             LastProfile = profile;

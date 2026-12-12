@@ -189,14 +189,16 @@ public sealed class CodexModelCatalogService : ICodexModelCatalogService
         string? modelSlug = null,
         long? contextWindowTokens = null,
         CodexModelOverrides? modelOverrides = null,
-        EffectiveToolPolicy? toolPolicy = null) =>
-        ResolveProfileModelCatalog(profile, modelSlug, contextWindowTokens, modelOverrides, toolPolicy, publish: true);
+        EffectiveToolPolicy? toolPolicy = null,
+        CodexCatalogRuntime? runtime = null) =>
+        ResolveProfileModelCatalog(profile, modelSlug, contextWindowTokens, modelOverrides, toolPolicy, publish: true, runtime);
 
-    public string? FindPublishedProfileModelCatalog(ApiProviderProfile profile, EffectiveToolPolicy? toolPolicy = null) =>
-        ResolveProfileModelCatalog(profile, null, null, null, toolPolicy, publish: false);
+    public string? FindPublishedProfileModelCatalog(ApiProviderProfile profile, EffectiveToolPolicy? toolPolicy = null,
+        CodexCatalogRuntime? runtime = null) =>
+        ResolveProfileModelCatalog(profile, null, null, null, toolPolicy, publish: false, runtime);
 
     private string? ResolveProfileModelCatalog(ApiProviderProfile profile, string? modelSlug, long? contextWindowTokens,
-        CodexModelOverrides? modelOverrides, EffectiveToolPolicy? toolPolicy, bool publish)
+        CodexModelOverrides? modelOverrides, EffectiveToolPolicy? toolPolicy, bool publish, CodexCatalogRuntime? runtime)
     {
         ArgumentNullException.ThrowIfNull(profile);
 
@@ -217,12 +219,14 @@ public sealed class CodexModelCatalogService : ICodexModelCatalogService
 
         lock (_sync)
         {
-            var runtimeInfo = _runtimeResolver?.ResolveCurrentRuntime();
-            var runtimeSha256 = ComputeRuntimeSha256(runtimeInfo?.ExecutablePath);
+            var runtimeInfo = runtime is null ? _runtimeResolver?.ResolveCurrentRuntime() : null;
+            var runtimeExecutable = runtime?.ExecutablePath ?? runtimeInfo?.ExecutablePath;
+            var runtimeVersion = runtime?.Version ?? runtimeInfo?.Version;
+            var runtimeSha256 = runtime?.Sha256 ?? ComputeRuntimeSha256(runtimeExecutable);
             var runtimeFingerprint = !string.IsNullOrWhiteSpace(runtimeSha256)
                 ? runtimeSha256[..Math.Min(12, runtimeSha256.Length)].ToLowerInvariant()
                 : "default";
-            var runtimeKey = $"{runtimeInfo?.ExecutablePath}|{runtimeInfo?.Version}|{runtimeSha256}";
+            var runtimeKey = $"{runtimeExecutable}|{runtimeVersion}|{runtimeSha256}";
 
             if (!string.Equals(_cachedRuntimeKey, runtimeKey, StringComparison.OrdinalIgnoreCase))
             {
@@ -236,7 +240,7 @@ public sealed class CodexModelCatalogService : ICodexModelCatalogService
             // names when available or a cosmetic slug humanization instead.
             profile.ModelInventory.EnsureSelectedModelMigrated(slug, null, effectiveContext, effectiveOverrides);
 
-            var format = CodexModelCatalog.FormatForRuntime(runtimeInfo?.Version);
+            var format = CodexModelCatalog.FormatForRuntime(runtimeVersion);
             var isLegacy = format == CodexModelCatalogFormat.LegacyArray;
             if (!profile.ModelInventory.Models.Any(model => model.Enabled))
             {
@@ -310,7 +314,7 @@ public sealed class CodexModelCatalogService : ICodexModelCatalogService
 
             try
             {
-                ValidateCatalog(runtimeInfo?.ExecutablePath, catalogPath);
+                ValidateCatalog(runtimeExecutable, catalogPath);
             }
             catch
             {

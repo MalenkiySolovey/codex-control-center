@@ -164,9 +164,10 @@ public sealed partial class CodexLaunchService
         provider.TransportOverrides?.Validate();
         // Catalogs are versioned by runtime and credential revision. Build the current catalog
         // from the saved model settings when the regular Store window starts after an update.
-        var catalog = context.MainCodexHome is null
+        var runtime = context.CatalogRuntime?.Value;
+        var catalog = runtime is null
             ? _catalogService.FindPublishedProfileModelCatalog(provider, policy)
-            : _catalogService.EnsureProfileModelCatalog(provider, toolPolicy: policy);
+            : _catalogService.EnsureProfileModelCatalog(provider, toolPolicy: policy, runtime: runtime);
         if (catalog is null)
             throw new InvalidDataException("This API connection has no published model catalog.");
         var command = new CodexCredentialCommand(_keyBrokerInstaller.EnsureInstalled(),
@@ -181,7 +182,8 @@ public sealed partial class CodexLaunchService
         files.EnsureConfiguration();
         var revision = context.Store.Prepare(files, configuration, owner, ProfileCredentialRevision(keyRevision),
             ProfileRouteRevision(route), context.RuntimeIdentity);
-        return CreateMultiplexerProfile(files, revision, configuration, context.Store, launchModel);
+        return CreateMultiplexerProfile(files, revision, configuration, context.Store, launchModel,
+            catalogRuntime: runtime);
     }
 
     private async Task<CodexMultiplexerProfile> PrepareMultiplexerAccountAsync(CodexProfileFiles files, MultiplexerContext context,
@@ -216,8 +218,9 @@ public sealed partial class CodexLaunchService
     }
 
     private CodexMultiplexerProfile CreateMultiplexerProfile(CodexProfileFiles files, CodexProfileRevision initial,
-        CodexIsolatedConfig configuration, CodexProfileRevisionStore store, string? launchModel, string? mainHome = null) =>
-        new(initial, () => PrepareCurrentRevision(files, store, initial, configuration, launchModel, null, mainHome))
+        CodexIsolatedConfig configuration, CodexProfileRevisionStore store, string? launchModel, string? mainHome = null,
+        CodexCatalogRuntime? catalogRuntime = null) =>
+        new(initial, () => PrepareCurrentRevision(files, store, initial, configuration, launchModel, null, mainHome, catalogRuntime))
         {
             Files = files,
             BindAuthorizationAsync = configuration.Provider is null
@@ -332,7 +335,8 @@ public sealed partial class CodexLaunchService
     }
 
     private sealed record MultiplexerContext(CodexProfileRevisionStore Store, Version DesktopVersion, string RuntimeIdentity,
-        Guid LaunchProfileId, string? LaunchModel, string WorkspaceDirectory, string? MainCodexHome);
+        Guid LaunchProfileId, string? LaunchModel, string WorkspaceDirectory, string? MainCodexHome,
+        Lazy<CodexCatalogRuntime>? CatalogRuntime);
 
     private sealed record SavedMultiplexerDefault(int Version, Guid? ProfileId);
 }

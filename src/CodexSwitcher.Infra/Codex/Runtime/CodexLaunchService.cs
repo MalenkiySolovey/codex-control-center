@@ -470,8 +470,17 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                 {
                     var store = new CodexProfileRevisionStore(_paths.ManagedProfileRevisionsDir, _paths.CatalogsDir, _fs);
                     var desktopVersion = desktopInstallation!.Version;
-                    multiplexerContext = new(store, desktopVersion, ReadRuntimeIdentity(executable, desktopVersion),
-                        connection.ProfileId, profile.Model, workspace.RootDirectory, mainHome);
+                    var runtimeIdentity = ReadRuntimeIdentity(executable, desktopVersion);
+                    Lazy<CodexCatalogRuntime>? catalogRuntime = null;
+                    if (mainHome is not null)
+                    {
+                        // The managed App Server uses the Store CLI. Its startup config requests reuse this identity.
+                        var cli = Path.Combine(Path.GetDirectoryName(executable)!, "resources", "codex.exe");
+                        // Preparation runs after the App Server verifies the embedded CLI hash.
+                        catalogRuntime = new(() => new(cli, CodexRuntimeResolver.ProbeVersion(cli), runtimeIdentity));
+                    }
+                    multiplexerContext = new(store, desktopVersion, runtimeIdentity,
+                        connection.ProfileId, profile.Model, workspace.RootDirectory, mainHome, catalogRuntime);
                     var connections = ReadMultiplexerRegistrations(multiplexerContext);
                     var selected = ReadMultiplexerDefault(multiplexerContext, connections);
                     _fs.WriteAllTextAtomic(Path.Combine(home, "config.toml"),
@@ -1197,7 +1206,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
 
     private CodexProfileRevision PrepareCurrentRevision(CodexProfileFiles files, CodexProfileRevisionStore store,
         CodexProfileRevision initial, CodexIsolatedConfig startup, string? launchModel, CodexManagedDesktopBackend? backend,
-        string? mainHome = null)
+        string? mainHome = null, CodexCatalogRuntime? catalogRuntime = null)
     {
         if (backend?.IsBoundAuthorizationRejected == true)
             throw new UnauthorizedAccessException("The bound ChatGPT authorization needs renewal.");
@@ -1235,7 +1244,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
 
             var selected = string.IsNullOrWhiteSpace(launchModel) ? provider.GetEffectiveSelectedModel() : launchModel;
             var inventory = provider.ModelInventory?.Models.FirstOrDefault(item => item.Slug == selected);
-            var catalog = _catalogService.FindPublishedProfileModelCatalog(provider, policy)
+            var catalog = _catalogService.FindPublishedProfileModelCatalog(provider, policy, catalogRuntime)
                 ?? throw new InvalidDataException("The model catalog has no published revision for this connection.");
             trusted = startup with
             {
