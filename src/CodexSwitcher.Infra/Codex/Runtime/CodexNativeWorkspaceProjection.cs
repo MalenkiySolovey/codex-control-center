@@ -136,6 +136,7 @@ internal static class CodexNativeWorkspaceProjection
                 destination.Execute("UPDATE threads SET rollout_path=?,sandbox_policy=?,approval_mode=? WHERE id=?",
                     rebased, CodexWorkspaceResumePolicy.ReadOnly, CodexWorkspaceResumePolicy.Approval, id);
             }
+            CodexWorkspaceSidebar.Prepare(destination, staged.RootDirectory);
             CodexProfileFiles.ValidateLocalPath(source.SessionIndexPath);
             if (File.Exists(source.SessionIndexPath)) File.Copy(source.SessionIndexPath, staged.SessionIndexPath, overwrite: false);
         });

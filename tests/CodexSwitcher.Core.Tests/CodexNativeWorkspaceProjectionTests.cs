@@ -7,6 +7,37 @@ namespace CodexSwitcher.Core.Tests;
 public sealed class CodexNativeWorkspaceProjectionTests
 {
     [Fact]
+    public void FreshSidebarResolvesSameNameProjectsByIdAndDoesNotGrantWritableRoots()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var temp = new TempDir();
+        var stage = Directory.CreateDirectory(temp.Combine("stage")).FullName;
+        var database = temp.Combine("projected.sqlite");
+        File.WriteAllBytes(database, []);
+        using var db = new CodexWorkspaceSqlite(database);
+        db.Execute("CREATE TABLE projects(id TEXT,name TEXT,created_at_ms INTEGER,updated_at_ms INTEGER,position INTEGER)");
+        db.Execute("CREATE TABLE project_roots(project_id TEXT,path TEXT,position INTEGER)");
+        db.Execute("CREATE TABLE threads(id TEXT,project_id TEXT,is_pinned INTEGER,section_position INTEGER,recency_at_ms INTEGER)");
+        var first = Guid.NewGuid().ToString();
+        var second = Guid.NewGuid().ToString();
+        var thread = Guid.NewGuid().ToString();
+        db.Execute("INSERT INTO projects VALUES (?,'same',1,2,1),(?,'same',1,2,0)", second, first);
+        db.Execute("INSERT INTO project_roots VALUES (?,?,0),(?,?,0)", first, stage, second, stage);
+        db.Execute("INSERT INTO threads VALUES (?,?,1,0,1)", thread, second);
+        CodexWorkspaceSidebar.Prepare(db, stage);
+        var state = File.ReadAllText(Path.Combine(stage, ".codex-global-state.json"));
+        using var json = System.Text.Json.JsonDocument.Parse(state);
+        var root = json.RootElement;
+        Assert.Equal(5, root.EnumerateObject().Count());
+        Assert.Equal(first, root.GetProperty("project-order")[0].GetString());
+        Assert.Equal(second, root.GetProperty("thread-project-assignments").GetProperty(thread).GetProperty("projectId").GetString());
+        Assert.Equal(2, root.GetProperty("local-projects").EnumerateObject().Count());
+        Assert.Equal(thread, root.GetProperty("pinned-thread-ids")[0].GetString());
+        Assert.False(root.TryGetProperty("thread-writable-roots", out _));
+        Assert.Throws<IOException>(() => CodexWorkspaceSidebar.Prepare(db, stage));
+    }
+
+    [Fact]
     public void ExistingWorkspaceDestinationIsNeverModified()
     {
         if (!OperatingSystem.IsWindows()) return;
