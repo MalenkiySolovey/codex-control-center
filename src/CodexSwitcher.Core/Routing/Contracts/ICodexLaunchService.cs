@@ -23,6 +23,7 @@ public interface ICodexLaunchService
     /// <summary>Stops the selected session if it is still owned and running.</summary>
     Task StopSessionAsync(Guid sessionId, CancellationToken cancellationToken = default);
 
+    /// <summary>Stops sessions started by this instance during automatic application shutdown.</summary>
     Task StopAllAsync(CancellationToken cancellationToken = default);
 }
 

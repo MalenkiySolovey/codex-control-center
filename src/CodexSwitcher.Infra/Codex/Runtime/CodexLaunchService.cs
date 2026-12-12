@@ -243,6 +243,11 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
 
             if (existing is not null)
             {
+                if (!existing.MainDesktopReady)
+                {
+                    throw new InvalidOperationException(
+                        "A previous main Codex session is still recorded. Resolve it before opening the managed main window.");
+                }
                 ActivateDesktopWindow(existing.Process);
                 return existing.Presentation;
             }
@@ -680,6 +685,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                 {
                     throw new InvalidOperationException("The main Codex window did not connect. Close that window before starting the managed main profile.");
                 }
+                state.MainDesktopReady = true;
             }
 
             await PersistLaunchManifestAsync(home, manifest, CancellationToken.None).ConfigureAwait(false);
@@ -764,6 +770,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                         ToSession(manifest, home, DateTimeOffset.UtcNow),
                         profileLock);
                     retainedState.Backend = backend;
+                    retainedState.MainDesktopReady = false;
                     lock (_sync)
                     {
                         _sessions[manifest.SessionId] = retainedState;
@@ -847,7 +854,8 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         Guid[] sessionIds;
         lock (_sync)
         {
-            sessionIds = _sessions.Keys.ToArray();
+            sessionIds = _sessions.Values.Where(state => !state.Recovered)
+                .Select(state => state.Manifest.SessionId).ToArray();
         }
 
         await Task.WhenAll(sessionIds.Select(sessionId => StopSessionAsync(sessionId, cancellationToken)))
@@ -927,7 +935,10 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                     IDisposable? profileLock = manifest.TargetKind == CodexLaunchTargetKind.ChatGptAccount
                         ? _coordinator.Lock(manifest.CredentialProfileId)
                         : null;
-                    var state = new SessionState(process, home, manifest, ToSession(manifest, home), profileLock);
+                    var state = new SessionState(process, home, manifest, ToSession(manifest, home), profileLock)
+                    {
+                        Recovered = true,
+                    };
                     lock (_sync)
                     {
                         _sessions[manifest.SessionId] = state;
@@ -935,7 +946,8 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
 
                     using (_processRegistry.AcquireProcessLifecycleLease())
                     {
-                        RegisterLaunchProcess(process, runtimeKind);
+                        // Keep the process identifiable for recovery, but do not inherit permission to stop it at exit.
+                        _processRegistry.RegisterOwnedProcess(process, allowForceTerminationOnShutdown: false);
                     }
                     WatchProcess(state);
                     continue;
@@ -1575,6 +1587,8 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         public string Home { get; } = home;
         public LaunchManifest Manifest { get; } = manifest;
         public CodexLaunchSession Presentation { get; } = presentation;
+        public bool Recovered { get; init; }
+        public bool MainDesktopReady { get; set; }
         public IDisposable? ProfileLock { get; set; } = profileLock;
         public SemaphoreSlim CompletionGate { get; } = new(1, 1);
         public bool IsCompleted { get; set; }

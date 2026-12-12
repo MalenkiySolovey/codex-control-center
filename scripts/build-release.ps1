@@ -196,6 +196,7 @@ Write-Host "Verified staged WinUI, KeyBroker, and CLI version $Version."
 
 # 5. Bundle legal & documentation files
 Write-Host "[5/8] Bundling documentation and licensing notices..." -ForegroundColor Yellow
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot "Install-CodexMainShortcut.ps1") -Destination $StagingDir
 $docFiles = @("LICENSE", "README.md", "README_RU.md", "THIRD_PARTY_NOTICES.md", "SECURITY.md", "PRIVACY.md", "CHANGELOG.md", "schemas\codex-switchboard-cli-export-v1.schema.json", "schemas\codex-switchboard-cli-fleet-v1.schema.json", "completions\codex-switchboard.ps1", "completions\codex-switchboard.bash", "completions\codex-switchboard.zsh")
 foreach ($doc in $docFiles) {
     $src = Join-Path $RepoRoot $doc

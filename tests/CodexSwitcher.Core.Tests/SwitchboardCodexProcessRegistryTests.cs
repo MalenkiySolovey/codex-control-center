@@ -114,6 +114,51 @@ public class SwitchboardCodexProcessRegistryTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LaunchService_DoesNotStopRecoveredProcessOrTreatRecoveredDesktopAsReady(bool mainDesktop)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var temp = new TempDir();
+        var paths = new AppPaths(temp.Root, temp.Combine("codex-home"), temp.Combine("legacy"));
+        using var services = new ServiceCollection().AddSwitchboardServices(paths).BuildServiceProvider();
+        using var process = StartLongRunningLocalProcess();
+
+        try
+        {
+            var manifest = SaveDesktopManifest(paths, process.Id, process.StartTime.ToUniversalTime(),
+                desktop: mainDesktop, primary: mainDesktop);
+            var launches = services.GetRequiredService<ICodexLaunchService>();
+            var registry = services.GetRequiredService<ISwitchboardCodexProcessRegistry>();
+            Assert.Equal(process.Id, Assert.Single(launches.GetRunningSessions()).ProcessId);
+
+            if (mainDesktop)
+            {
+                var error = await Assert.ThrowsAsync<InvalidOperationException>(() => launches.OpenMainDesktopAsync());
+                Assert.Contains("previous main Codex session", error.Message);
+            }
+
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await launches.StopAllAsync(timeout.Token);
+            await registry.TerminateAllOwnedProcessesAsync(TimeSpan.FromSeconds(2), timeout.Token);
+            Assert.False(process.HasExited);
+            Assert.True(File.Exists(manifest));
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync();
+            }
+        }
+    }
+
     [Fact]
     public void CodexProcessManager_FiltersOutOwnedProcessFromFoundList()
     {
@@ -166,11 +211,13 @@ public class SwitchboardCodexProcessRegistryTests
         }
     }
 
-    private static string SaveDesktopManifest(AppPaths paths, int processId, DateTime processStartedAt)
+    private static string SaveDesktopManifest(AppPaths paths, int processId, DateTime processStartedAt,
+        bool desktop = true, bool primary = false)
     {
         var launchProfileId = Guid.NewGuid();
         var credentialProfileId = Guid.NewGuid();
-        var home = Path.Combine(paths.LaunchHomesDir, $"{launchProfileId:N}-2-{credentialProfileId:N}-desktop");
+        var runtimeSuffix = desktop ? "desktop" : "cli";
+        var home = Path.Combine(paths.LaunchHomesDir, $"{launchProfileId:N}-2-{credentialProfileId:N}-{runtimeSuffix}");
         Directory.CreateDirectory(home);
         var path = Path.Combine(home, ".switchboard-launch.json");
         File.WriteAllText(path, JsonSerializer.Serialize(new
@@ -183,6 +230,9 @@ public class SwitchboardCodexProcessRegistryTests
             processId,
             processStartedAt,
             processStartMayHaveBeenIssued = true,
+            useManagedWorkspace = primary,
+            useMultipleProviders = primary,
+            desktopUserDataDirectory = primary ? paths.Root : null,
         }));
         return path;
     }
