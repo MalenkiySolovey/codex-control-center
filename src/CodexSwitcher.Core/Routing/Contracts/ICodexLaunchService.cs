@@ -17,6 +17,9 @@ public interface ICodexLaunchService
         CodexLaunchProfile profile,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Opens the explicitly configured primary Codex Desktop profile or activates it when already running.</summary>
+    Task<CodexLaunchSession> OpenMainDesktopAsync(CancellationToken cancellationToken = default);
+
     /// <summary>Stops the selected session if it is still owned and running.</summary>
     Task StopSessionAsync(Guid sessionId, CancellationToken cancellationToken = default);
 

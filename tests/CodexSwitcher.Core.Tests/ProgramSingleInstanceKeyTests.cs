@@ -28,4 +28,16 @@ public sealed class ProgramSingleInstanceKeyTests
         Assert.Equal(first, repeated);
         Assert.NotEqual(first, another);
     }
+
+    [Fact]
+    public void ResolveMainDesktopRequest_RequiresOnlyTheVerbAndAnAbsoluteSettingsDirectory()
+    {
+        var appHome = Path.Combine(Path.GetTempPath(), "Stage 7 acceptance");
+
+        Assert.Equal(appHome, Program.ResolveMainDesktopRequest(["--open-main-codex", appHome + "\\"]));
+        Assert.Null(Program.ResolveMainDesktopRequest(["--open-main-codex", "relative"]));
+        Assert.Null(Program.ResolveMainDesktopRequest(["--open-main-codex"]));
+        Assert.Null(Program.ResolveMainDesktopRequest(["--open-main-codex", appHome, "--start-in-tray"]));
+        Assert.Null(Program.ResolveMainDesktopRequest(["--other", appHome]));
+    }
 }

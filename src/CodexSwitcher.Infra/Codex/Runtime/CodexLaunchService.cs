@@ -33,7 +33,7 @@ namespace CodexSwitcher.Infra.Codex.Runtime;
 /// the managed workspace. ChatGPT sessions keep the account operation lock for their lifetime.
 /// The standalone launch recovers native credential refreshes before removing its private auth file.
 /// </summary>
-public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexManagedDefaultSelection, ICodexManagedThreadReplacement
+public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexManagedDefaultSelection, ICodexManagedThreadReplacement, IDisposable
 {
     private const string ApiKeyEnvironmentVariable = "CODEX_SWITCHBOARD_API_KEY";
     internal const string ManifestFileName = ".switchboard-launch.json";
@@ -58,12 +58,15 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
     private readonly ISwitchboardCodexProcessRegistry _processRegistry;
     private readonly ApiUsageObservationCollector? _usageCollector;
     private readonly object _sync = new();
+    private readonly SemaphoreSlim _mainDesktopActivation = new(1, 1);
     private readonly object _warningSync = new();
     private readonly Dictionary<Guid, SessionState> _sessions = [];
     private readonly HashSet<Guid> _launchingProfileIds = [];
     private readonly HashSet<Guid> _launchingChatGptProfileIds = [];
     private readonly List<string> _pendingWarnings = [];
     private Action<string>? _warningRaised;
+
+    public void Dispose() => _mainDesktopActivation.Dispose();
 
     public event EventHandler? SessionsChanged;
     public event Action<string>? WarningRaised
@@ -225,6 +228,82 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             }
         }
     }
+
+    public async Task<CodexLaunchSession> OpenMainDesktopAsync(CancellationToken cancellationToken = default)
+    {
+        await _mainDesktopActivation.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            SessionState? existing;
+            lock (_sync)
+            {
+                existing = _sessions.Values.FirstOrDefault(session =>
+                    session.Manifest.UseMultipleProviders && session.Manifest.DesktopUserDataDirectory is not null);
+            }
+
+            if (existing is not null)
+            {
+                ActivateDesktopWindow(existing.Process);
+                return existing.Presentation;
+            }
+
+            var profiles = (_settings.CodexLaunchProfiles ?? [])
+                .Where(profile => profile.UseMainDesktop)
+                .ToArray();
+            if (profiles.Length == 0)
+            {
+                throw new InvalidOperationException(
+                    "Configure one Desktop launch profile as the main Codex window before using the Codex shortcut.");
+            }
+
+            if (profiles.Length > 1)
+            {
+                throw new InvalidOperationException(
+                    "Only one Desktop launch profile may be configured as the main Codex window.");
+            }
+
+            var session = await LaunchAsync(profiles[0], cancellationToken).ConfigureAwait(false);
+            lock (_sync)
+            {
+                existing = _sessions.Values.FirstOrDefault(item => item.Manifest.SessionId == session.Id);
+            }
+
+            if (existing is not null)
+            {
+                ActivateDesktopWindow(existing.Process);
+            }
+
+            return session;
+        }
+        finally
+        {
+            _mainDesktopActivation.Release();
+        }
+    }
+
+    private static void ActivateDesktopWindow(Process process)
+    {
+        if (!OperatingSystem.IsWindows() || process.HasExited)
+        {
+            return;
+        }
+
+        process.Refresh();
+        var handle = process.MainWindowHandle;
+        if (handle == IntPtr.Zero)
+        {
+            return;
+        }
+
+        ShowWindow(handle, 9);
+        SetForegroundWindow(handle);
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
     private async Task<CodexLaunchSession> LaunchCoreAsync(
         CodexLaunchProfile profile,

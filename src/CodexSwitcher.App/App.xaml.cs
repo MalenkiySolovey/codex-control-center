@@ -6,6 +6,7 @@ using CodexSwitcher.Core.Providers.Contracts;
 using CodexSwitcher.Core.Routing.Contracts;
 using CodexSwitcher.Core.Settings.Models;
 using CodexSwitcher.Core.Usage.Services;
+using CodexSwitcher.App.Shell.State;
 using CodexSwitcher.Infra.Scheduling;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -69,6 +70,7 @@ public partial class App : Application
                 // dispatcher turn. Startup still uses the normal Window activation path.
                 _window.HideToTray();
             }
+            await HandleShortcutAsync();
             _deferredMaintenanceTask = RunDeferredMaintenanceAfterInteractiveAsync(_host);
             Services.BenchmarkScenarioRunner.CheckAndRun(_window, Program.CommandLineArgs);
         }
@@ -76,6 +78,33 @@ public partial class App : Application
         {
             StartupTracer.Instance.RecordSanitizedException(exception, "App.OnLaunched");
             throw;
+        }
+    }
+
+    internal async Task HandleShortcutAsync()
+    {
+        if (_host is null || !Program.ConsumeMainDesktopRequest())
+        {
+            return;
+        }
+
+        var cancellationToken = _host.Services.GetRequiredService<IAppLifetime>().ApplicationStopping;
+        try
+        {
+            await _host.Services.GetRequiredService<ICodexLaunchService>()
+                .OpenMainDesktopAsync(cancellationToken)
+                .ConfigureAwait(true);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Host shutdown takes precedence over shortcut activation.
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException or NotSupportedException or System.ComponentModel.Win32Exception)
+        {
+            _host.Services.GetRequiredService<IAppNotificationService>().ShowError(
+                "Could not open the main Codex window",
+                "Check the main Desktop profile and whether the regular Codex window is open. Use your original Codex shortcut for a regular launch.");
+            MainWindowInstance?.BringToFront();
         }
     }
 

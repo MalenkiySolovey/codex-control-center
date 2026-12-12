@@ -46,10 +46,15 @@ using CodexSwitcher.Infra.Providers.Storage;
 using CodexSwitcher.Infra.Scheduling;
 using CodexSwitcher.Infra.Security.Totp;
 using CodexSwitcher.Infra.Settings;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using Codex.RuntimeKit.Lifecycle;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
 using Microsoft.Windows.AppLifecycle;
+using Windows.ApplicationModel.Activation;
 using WinRT;
 
 namespace CodexSwitcher.App;
@@ -60,7 +65,30 @@ namespace CodexSwitcher.App;
 public static class Program
 {
     public const string SingleInstanceKey = "CodexSwitchboard.SingleInstance";
+    public const string OpenMainCodexArgument = "--open-main-codex";
     public static string[] CommandLineArgs { get; private set; } = [];
+
+    private static int _mainDesktopRequested;
+
+    internal static string? ResolveMainDesktopRequest(IReadOnlyList<string> arguments)
+    {
+        if (arguments.Count != 2 || !string.Equals(arguments[0], OpenMainCodexArgument, StringComparison.OrdinalIgnoreCase) ||
+            !Path.IsPathFullyQualified(arguments[1]))
+        {
+            return null;
+        }
+
+        try
+        {
+            return Path.TrimEndingDirectorySeparator(Path.GetFullPath(arguments[1]));
+        }
+        catch (Exception exception) when (exception is ArgumentException or IOException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    internal static bool ConsumeMainDesktopRequest() => Interlocked.Exchange(ref _mainDesktopRequested, 0) != 0;
 
     public static string ResolveSingleInstanceKey(string? configuredAppHome, string defaultAppHome)
     {
@@ -137,6 +165,20 @@ public static class Program
 
     private static bool DecideRedirection()
     {
+        var shortcut = CommandLineArgs.Length > 0 &&
+            string.Equals(CommandLineArgs[0], OpenMainCodexArgument, StringComparison.OrdinalIgnoreCase);
+        if (shortcut)
+        {
+            var appHome = ResolveMainDesktopRequest(CommandLineArgs);
+            if (appHome is null || !File.Exists(Path.Combine(appHome, "settings.json")))
+            {
+                ShowShortcutFallback();
+                return true;
+            }
+
+            Environment.SetEnvironmentVariable("CODEXSWITCHBOARD_HOME", appHome, EnvironmentVariableTarget.Process);
+        }
+
         var currentInstance = AppInstance.GetCurrent();
         var args = currentInstance.GetActivatedEventArgs();
         var instanceKey = ResolveSingleInstanceKey(
@@ -154,6 +196,12 @@ public static class Program
 
         if (!keyInstance.IsCurrent)
         {
+            if (shortcut && !IsSameExecutable(keyInstance.ProcessId))
+            {
+                ShowShortcutFallback();
+                return true;
+            }
+
             // An automatic sign-in launch should not steal focus from an already-running
             // Switchboard window. It has no new UI work to deliver to the current instance.
             if (CommandLineArgs.Any(argument =>
@@ -165,30 +213,88 @@ public static class Program
             // Execute on thread pool (MTA) with timeout to prevent STA apartment COM deadlocks
             try
             {
-                Task.Run(async () =>
+                var delivered = Task.Run(async () =>
                 {
                     await keyInstance.RedirectActivationToAsync(args);
                 }).Wait(TimeSpan.FromSeconds(2));
+                if (shortcut && !delivered)
+                {
+                    ShowShortcutFallback();
+                }
             }
             catch
             {
-                // Best-effort redirection; ensure process exits without blocking
+                if (shortcut)
+                {
+                    ShowShortcutFallback();
+                }
             }
             return true;
+        }
+
+        if (shortcut)
+        {
+            Interlocked.Exchange(ref _mainDesktopRequested, 1);
         }
 
         keyInstance.Activated += OnRedirectedActivated;
         return false;
     }
 
-    private static void OnRedirectedActivated(object? sender, AppActivationArguments args)
+    private static bool IsSameExecutable(uint processId)
     {
-        if (App.MainWindowInstance is { } window)
+        try
         {
-            window.DispatcherQueue.TryEnqueue(() =>
-            {
-                window.BringToFront();
-            });
+            using var process = Process.GetProcessById(checked((int)processId));
+            return Environment.ProcessPath is { } executable &&
+                string.Equals(process.MainModule?.FileName, executable, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return false;
         }
     }
+
+private static void OnRedirectedActivated(object? sender, AppActivationArguments args)
+    {
+        try
+        {
+            if (args.Kind == ExtendedActivationKind.Launch && args.Data is ILaunchActivatedEventArgs launch)
+            {
+                var arguments = CodexProcessLauncher.ParseProfileArguments(launch.Arguments);
+                if (ResolveMainDesktopRequest(arguments) is { } requestedHome)
+                {
+                    var actualHome = Environment.GetEnvironmentVariable("CODEXSWITCHBOARD_HOME") ?? AppPaths.DefaultRoot;
+                    if (string.Equals(requestedHome, Path.TrimEndingDirectorySeparator(Path.GetFullPath(actualHome)),
+                        StringComparison.OrdinalIgnoreCase))
+                    {
+                        Interlocked.Exchange(ref _mainDesktopRequested, 1);
+                        App.MainWindowInstance?.DispatcherQueue.TryEnqueue(async () =>
+                        {
+                            if (Application.Current is App app)
+                            {
+                                await app.HandleShortcutAsync();
+                            }
+                        });
+                    }
+                    return;
+                }
+            }
+        }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or IOException or NotSupportedException)
+        {
+            StartupTracer.Instance.RecordSanitizedException(exception, "Program.OnRedirectedActivated");
+        }
+
+        if (App.MainWindowInstance is { } window)
+        {
+            window.DispatcherQueue.TryEnqueue(window.BringToFront);
+        }
+    }
+    private static void ShowShortcutFallback() => _ = MessageBoxW(IntPtr.Zero,
+        "Open the matching Codex Control Center with the selected settings first, or use your original Codex shortcut for the regular launch.",
+        "Codex Control Center", 0x30);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int MessageBoxW(IntPtr window, string text, string caption, uint flags);
 }

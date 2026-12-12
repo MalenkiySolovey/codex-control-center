@@ -185,6 +185,9 @@ public sealed class LaunchProfilesViewModelTests
         public Task<CodexLaunchSession> LaunchAsync(CodexLaunchProfile profile, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
+        public Task<CodexLaunchSession> OpenMainDesktopAsync(CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
         public Task StopSessionAsync(Guid sessionId, CancellationToken cancellationToken = default)
         {
             StoppedSessionId = sessionId;
