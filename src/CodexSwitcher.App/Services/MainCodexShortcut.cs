@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using Codex.RuntimeKit.Configuration;
+using Codex.RuntimeKit.Desktop.Discovery;
 using Microsoft.Win32.SafeHandles;
 
 namespace CodexSwitcher.App.Services;
@@ -48,9 +49,9 @@ internal sealed class MainCodexShortcut(string desktop, string settingsRoot, str
             var staged = Path.Combine(desktop, $".ccc-{Guid.NewGuid():N}.lnk");
             try
             {
-                WriteShellLink(staged, executable, FormatArguments(settingsRoot));
-                var next = Digest(staged);
                 using var previous = OpenOwnedLink(out var previousDigest);
+                WriteShellLink(staged, executable, FormatArguments(settingsRoot), ResolveIconLocation());
+                var next = Digest(staged);
                 SaveReceipt(previousDigest is null ? [next] : [previousDigest, next]);
                 if (previous is null)
                 {
@@ -198,8 +199,73 @@ internal sealed class MainCodexShortcut(string desktop, string settingsRoot, str
         return Convert.ToHexString(SHA256.HashData(stream));
     }
 
+    private string ResolveIconLocation()
+    {
+        // The official EXE lives in WindowsApps under a versioned path. Keep a local copy of its
+        // icon instead of leaving links to a path the Store may remove after an upgrade.
+        var fallback = $"{executable},0";
+        try
+        {
+            if (new CodexDesktopDiscovery().Discover() is not { IsAvailable: true, Installation: { } installed })
+                return fallback;
+            var largeIcons = new nint[1];
+            _ = ExtractIconExW(installed.ExecutablePath, 0, largeIcons, null, 1);
+            if (largeIcons[0] == 0) return fallback;
+            byte[] content;
+            try
+            {
+                using var icon = System.Drawing.Icon.FromHandle(largeIcons[0]);
+                using var buffer = new MemoryStream();
+                icon.Save(buffer);
+                content = buffer.ToArray();
+            }
+            finally { _ = DestroyIcon(largeIcons[0]); }
+
+            return $"{StoreIcon(settingsRoot, content)},0";
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or
+            ArgumentException or ExternalException or NotSupportedException)
+        {
+            // An unavailable cosmetic resource cannot prevent a shortcut update.
+            return fallback;
+        }
+    }
+
+    internal static string StoreIcon(string settingsRoot, byte[] content)
+    {
+        if (content.Length is < 22 or > 1048576 || BinaryPrimitives.ReadUInt32LittleEndian(content) != 0x00010000 ||
+            BinaryPrimitives.ReadUInt16LittleEndian(content.AsSpan(4)) == 0)
+            throw new ArgumentException("The extracted resource is not a supported icon.", nameof(content));
+        var digest = Convert.ToHexString(SHA256.HashData(content));
+        var directory = Path.Combine(settingsRoot, "runtime-private");
+        var iconPath = Path.Combine(directory, $"codex-shell-{digest}.ico");
+        CodexProfileFiles.ValidateLocalPath(iconPath);
+        Directory.CreateDirectory(directory);
+        if (!File.Exists(iconPath))
+        {
+            var temporary = Path.Combine(directory, $".ccc-icon-{Guid.NewGuid():N}.tmp");
+            try
+            {
+                using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    stream.Write(content);
+                File.Move(temporary, iconPath, overwrite: false);
+            }
+            finally { File.Delete(temporary); }
+        }
+        if (new FileInfo(iconPath).Length != content.Length || Digest(iconPath) != digest)
+            throw new IOException("The existing icon resource could not be verified.");
+        return iconPath;
+    }
+
+    [DllImport("shell32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    private static extern uint ExtractIconExW(string file, int index, [Out] nint[] largeIcons, nint[]? smallIcons, uint count);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DestroyIcon(nint icon);
+
     // Same per-user Shell Link mechanism used by CCC's Startup shortcut.
-    private static void WriteShellLink(string path, string target, string arguments)
+    private static void WriteShellLink(string path, string target, string arguments, string iconLocation)
     {
         var shellType = Type.GetTypeFromProgID("WScript.Shell")
             ?? throw new InvalidOperationException("Windows Shell Link support is unavailable.");
@@ -213,7 +279,7 @@ internal sealed class MainCodexShortcut(string desktop, string settingsRoot, str
             shortcut.TargetPath = target;
             shortcut.Arguments = arguments;
             shortcut.WorkingDirectory = Path.GetDirectoryName(target)!;
-            shortcut.IconLocation = $"{target},0";
+            shortcut.IconLocation = iconLocation;
             shortcut.Description = "Open the installed main Codex with Codex Control Center.";
             shortcut.Save();
         }

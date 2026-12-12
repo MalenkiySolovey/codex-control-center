@@ -97,6 +97,22 @@ public sealed class MainCodexShortcutTests
         Assert.Empty(Directory.GetFiles(desktop));
     }
 
+    [Fact]
+    public void CopiedIconsAreStableAndAreNotOverwrittenAfterTampering()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var temp = new TempDir();
+        using var buffer = new MemoryStream();
+        System.Drawing.SystemIcons.Application.Save(buffer);
+        var data = buffer.ToArray();
+        var path = MainCodexShortcut.StoreIcon(temp.Combine("settings"), data);
+        Assert.Equal(path, MainCodexShortcut.StoreIcon(temp.Combine("settings"), data));
+        Assert.Equal(data, File.ReadAllBytes(path));
+        File.WriteAllText(path, "changed");
+        Assert.Throws<IOException>(() => MainCodexShortcut.StoreIcon(temp.Combine("settings"), data));
+        Assert.Equal("changed", File.ReadAllText(path));
+    }
+
     private static string MakeExecutable(TempDir temp, string directory)
     {
         var path = Path.Combine(Directory.CreateDirectory(temp.Combine(directory)).FullName, "CodexSwitchboard.exe");
