@@ -300,12 +300,20 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             return;
         }
 
-        ShowWindow(handle, 9);
+        if (IsIconic(handle))
+        {
+            ShowWindow(handle, SW_RESTORE);
+        }
         SetForegroundWindow(handle);
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    private const int SW_RESTORE = 9;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr hWnd);
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);

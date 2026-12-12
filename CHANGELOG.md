@@ -15,7 +15,9 @@ Control Center's first stable release is planned as `1.0.0`. The inherited `v0.3
 
 - Added managed Desktop workspaces with a default for new drafts, per-chat connections, and availability controls for account and API profiles.
 - Added consented transfers of compatible idle chats with a single logical chat, accessible history, and recovery of the original. Provider-bound resources and context can limit transfers.
-- Kept native ChatGPT account switching as a confirmed restart. Hot changes to the native account remain deferred.
+- Added an opt-in `Codex (CCC)` companion shortcut that targets the matching Control Center instance and requests its managed primary Store window. The original Store shortcut remains untouched. Primary-window launch and per-chat Send through the companion still require on-device acceptance.
+- Deferred the global ChatGPT/API switch and hotkeys, and hid separate **Continue chat…** actions. The existing implementations stay in the codebase; native Codex sign-in and sign-out are unchanged.
+- Excluded recovered sessions from automatic Control Center shutdown. A recovered or failed-start Desktop cannot be presented as the ready main Codex window.
 
 ### API usage and compatibility
 

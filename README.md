@@ -15,7 +15,7 @@ The repository preserves history from Codex Switchboard. The inherited `v0.3.0` 
 
 ## Overview
 
-**Launch Profiles** starts Codex CLI and Desktop. For the regular Windows Store profile, create a Desktop launch profile with **Main Codex window** selected, close the regular window, and launch the profile from Control Center. Your usual local history is available in that window. Use **Chat** under the editor to choose an enabled ChatGPT or API connection for that chat. The chat keeps its history and paused Goal when you switch after a turn finishes. The connection selected in the launch profile is the starting choice for new chats.
+**Launch Profiles** starts Codex CLI and Desktop. **Main Codex window** is intended to open the registered Microsoft Store app with its existing Desktop profile and local history. Use **Chat** under the editor to choose an enabled ChatGPT account or API connection for an individual chat. An idle transfer preserves accessible history and the paused Goal when the destination is compatible. The launch profile sets the starting connection for new chats, not the native global sign-in. See [the companion shortcut setup](#test-the-main-codex-shortcut) for the current validation boundary.
 
 Control Center stores credentials and optional per-account TOTP secrets locally with Windows DPAPI. Its cards display account limits and any API balance and usage data available for the selected connection.
 
@@ -31,9 +31,9 @@ Control Center stores credentials and optional per-account TOTP secrets locally 
 - **Current-User Enforcement:** Authentication strictly validates against the current Windows user SID, preventing unauthorized accounts from unlocking codes.
 - **Zero Plaintext Persistence:** Windows credentials are never stored, cached, or logged, and transient memory buffers are securely zeroed immediately after use.
 
-### Switch the native ChatGPT account
+### Per-chat switching, not global sign-in
 
-Use **Switch** on an account card after finishing active work in the instance you intend to restart. Review the confirmation before the credential change and restart. Control Center backs up the active credentials and restores them if the switch fails. Changing the native account while keeping the same Desktop session open is deferred.
+Global account/API switching and its hotkeys are deferred. The separate **Continue chat…** actions are also hidden. Their implementations are retained for future work and the in-chat selector; native Codex sign-in and sign-out are unchanged.
 
 ### Live Rate-Limit Quota Monitoring
 - **Dynamic Quota Windows:** Supports arbitrary server-reported rate-limit windows, including standard 5-hour and 7-day quota windows, as well as single-window and custom duration limits.
@@ -94,7 +94,7 @@ Use **Switch** on an account card after finishing active work in the instance yo
 
 ## Runtime Compatibility Matrix
 
-CLI account and quota features use App Server capability detection. Managed Desktop uses explicit checks of the Store build, CLI, and renderer. When those checks fail, use the standalone Codex app for that build. The current qualification targets Windows 11 Pro x64 build `26300` with Store Codex `26.1123.13983.0` and bundled CLI `0.173.0-alpha.4.1`. Managed launches and end-to-end account and provider support require acceptance on the exact candidate before release.
+CLI account and quota features use App Server capability detection. Managed Desktop checks the Store build, bundled CLI, and renderer. Use the original Store shortcut when those checks fail. The Stage 7 shortcut candidate targets Store Codex `26.1209.2770.0` and bundled CLI `0.177.1`. Windows shortcut creation has been checked locally; primary-window launch and repeat activation, native Send, and end-to-end provider qualification through the shortcut are still pending.
 
 Reasoning levels depend on the model, provider, and native picker. Max has been exercised with synthetic profiles. Ultra is available only on eligible native combinations. Provider history and key quota coverage vary by route.
 
@@ -190,6 +190,20 @@ All configuration, credentials, and cache files reside strictly on your local co
 The repository's Windows package is a self-contained ZIP. For a published release, verify its SHA-256 against `SHA256SUMS.txt`, extract the entire archive to a dedicated folder, and launch `CodexSwitchboard.exe` alongside its companion files. Install the supported Store Codex separately for managed Desktop. [Control Center releases](https://github.com/MalenkiySolovey/codex-control-center/releases)
 
 Before an upgrade, stop managed sessions and use the tray's **Exit** command. Back up the application data directory and retain the prior extracted version. Launch the new version from a separate program directory. For rollback, exit the new version. If the data format changed, restore the backup to the original data directory before launching the previous executable. Give concurrently running Control Center and legacy Switchboard instances distinct `CODEXSWITCHBOARD_HOME` directories. The Storage section lists both data layouts.
+
+### Test the main Codex shortcut
+
+1. Use an existing Control Center settings directory with known ownership. Do not open a second Control Center against settings used by another build, or use a store that manages a protected session. Identify the idle primary Store window before closing it; do not stop an active turn or Goal.
+2. In Control Center, configure exactly one Desktop launch profile with **Main Codex window**, the managed workspace, multiple providers, and no custom launch arguments. Use only approved account/API connections.
+3. From the extracted package directory, install the separate test shortcut. The directory passed to the script must contain the existing `settings.json` for this Control Center instance.
+
+   ```powershell
+   .\Install-CodexMainShortcut.ps1 -ControlCenterExe (Join-Path $PWD 'CodexSwitchboard.exe') -ControlCenterHome '<existing Control Center settings directory>'
+   ```
+
+4. Open **Codex (CCC)** after the verified idle primary window has closed normally. For acceptance, confirm the original projects and history, then open the companion a second time and verify that it focuses the same managed window without a second Desktop or App Server. Verify the per-chat route with a native Send, not just the selector.
+
+The script does not replace `Codex.lnk`. To undo the test, end only the verified idle managed primary session, remove `Codex (CCC).lnk`, and use the unchanged shortcut or Start menu to open regular Codex. The Start menu is not intercepted. Do not replace the original shortcut before this path passes acceptance.
 
 ---
 

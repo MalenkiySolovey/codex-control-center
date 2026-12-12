@@ -210,6 +210,12 @@ public static class Program
                 return true;
             }
 
+            if (shortcut)
+            {
+                // AppInstance forwards activation, not the foreground privilege of the new process.
+                _ = AllowSetForegroundWindow(keyInstance.ProcessId);
+            }
+
             // Execute on thread pool (MTA) with timeout to prevent STA apartment COM deadlocks
             try
             {
@@ -255,7 +261,7 @@ public static class Program
         }
     }
 
-private static void OnRedirectedActivated(object? sender, AppActivationArguments args)
+    private static void OnRedirectedActivated(object? sender, AppActivationArguments args)
     {
         try
         {
@@ -294,6 +300,9 @@ private static void OnRedirectedActivated(object? sender, AppActivationArguments
     private static void ShowShortcutFallback() => _ = MessageBoxW(IntPtr.Zero,
         "Open the matching Codex Control Center with the selected settings first, or use your original Codex shortcut for the regular launch.",
         "Codex Control Center", 0x30);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern bool AllowSetForegroundWindow(uint processId);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern int MessageBoxW(IntPtr window, string text, string caption, uint flags);
