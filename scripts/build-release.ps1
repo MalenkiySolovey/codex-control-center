@@ -211,6 +211,13 @@ foreach ($doc in $docFiles) {
         Write-Warning "Documentation file not found: $doc"
     }
 }
+$launchGuideSource = Join-Path $RepoRoot 'launch-guide.md'
+$launchGuideName = -join ([int[]](0x0417, 0x0430, 0x043f, 0x0443, 0x0441, 0x043a, 0x002e, 0x006d, 0x0064) | ForEach-Object { [char]$_ })
+if (Test-Path -LiteralPath $launchGuideSource -PathType Leaf) {
+    Copy-Item -LiteralPath $launchGuideSource -Destination (Join-Path $StagingDir $launchGuideName) -Force
+} else {
+    Write-Warning "Documentation file not found: $launchGuideSource"
+}
 
 # Stage notices from the exact published dependency graphs, including the bundled broker.
 $brokerDepsFile = (& dotnet msbuild $brokerProject -nologo -getProperty:ProjectDepsFilePath `
