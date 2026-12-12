@@ -12,6 +12,34 @@ public sealed class CodexWorkspacePngProjectionTests
     private const string PathReference = @"C:\offline-fixture\original image.png";
 
     [Fact]
+    public void TransferResetsOnlyNativeResumeSettingsAndRebasesOffsetAfterOmittedCheckpoint()
+    {
+        using var temp = new TempDir();
+        const string turn = """{"type":"turn_context","payload":{"approval_policy":"never","permission_profile":{"type":"disabled"},"active_permission_profile":{"id":"custom"},"model":"past"}}""";
+        const string checkpoint = """{"type":"event_msg","payload":{"type":"thread_settings_applied","thread_settings":{"approval_policy":"never"}}}""";
+        const string message = """{"type":"response_item","payload":{"type":"message","text":"thread_settings_applied"}}""";
+        var source = temp.Combine("original");
+        var target = temp.Combine("copy");
+        var prefix = turn + "\n" + checkpoint + "\n";
+        File.WriteAllText(source, prefix + message + "\n");
+        var converter = new CodexWorkspacePngProjection(temp.Combine("stage"), temp.Combine("final"));
+        var offset = converter.CopyRollout(source, target, Encoding.UTF8.GetByteCount(prefix), default);
+        Assert.Equal(prefix + message + "\n", File.ReadAllText(source));
+        var lines = File.ReadAllLines(target);
+        Assert.Equal(2, lines.Length);
+        Assert.Equal(message, lines[1]);
+        Assert.Equal(Encoding.UTF8.GetByteCount(lines[0] + "\n"), offset);
+        using var projected = JsonDocument.Parse(lines[0]);
+        var payload = projected.RootElement.GetProperty("payload");
+        Assert.Equal("past", payload.GetProperty("model").GetString());
+        Assert.Equal("on-request", payload.GetProperty("approval_policy").GetString());
+        Assert.Equal("user", payload.GetProperty("approvals_reviewer").GetString());
+        Assert.Equal("read-only", payload.GetProperty("sandbox_policy").GetProperty("type").GetString());
+        Assert.Equal("restricted", payload.GetProperty("permission_profile").GetProperty("network").GetString());
+        Assert.False(payload.TryGetProperty("active_permission_profile", out _));
+    }
+
+    [Fact]
     public void QualifiedPngUsesEmbeddedBytesAndRebasesNativeAndMaterializedHistory()
     {
         if (!OperatingSystem.IsWindows()) return;

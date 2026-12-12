@@ -133,7 +133,8 @@ internal static class CodexNativeWorkspaceProjection
                 if (images.CopyRollout(original, stagedRollout, offset, cancellationToken) is { } projected)
                     projectedOffsets.Add(id, projected);
                 var rebased = Path.Combine(Path.GetFullPath(finalHome), relative);
-                destination.Execute("UPDATE threads SET rollout_path=? WHERE id=?", rebased, id);
+                destination.Execute("UPDATE threads SET rollout_path=?,sandbox_policy=?,approval_mode=? WHERE id=?",
+                    rebased, CodexWorkspaceResumePolicy.ReadOnly, CodexWorkspaceResumePolicy.Approval, id);
             }
             CodexProfileFiles.ValidateLocalPath(source.SessionIndexPath);
             if (File.Exists(source.SessionIndexPath)) File.Copy(source.SessionIndexPath, staged.SessionIndexPath, overwrite: false);

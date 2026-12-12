@@ -31,11 +31,14 @@ internal sealed class CodexWorkspacePngProjection(string stagedHome, string fina
         foreach (var bytes in ReadRecords(source, cancellationToken))
         {
             var record = Parse(bytes);
-            if (Visit(record, discover: false, historyCache: false))
-                JsonSerializer.Serialize(output, record);
-            else
-                output.Write(bytes);
-            output.WriteByte((byte)'\n');
+            if (CodexWorkspaceResumePolicy.Project(record, out var changed))
+            {
+                if (Visit(record, discover: false, historyCache: false) || changed)
+                    JsonSerializer.Serialize(output, record);
+                else
+                    output.Write(bytes);
+                output.WriteByte((byte)'\n');
+            }
             inputOffset += bytes.Length + 1L;
             if (previousOffset == inputOffset) nextOffset = output.Position;
         }
