@@ -684,9 +684,10 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             }
             manifest.ProcessId = startedProcess.Id;
             manifest.ProcessExecutablePath = CodexProcessLifecycle.TryGetExecutablePath(startedProcess);
-            await PersistLaunchManifestAsync(home, manifest, CancellationToken.None).ConfigureAwait(false);
             manifest.ProcessStartedAt = CodexProcessLifecycle.TryGetStartTime(startedProcess)
                 ?? throw new InvalidOperationException("Switchboard could not verify the started Codex process timestamp; the isolated session was rolled back.");
+            // Publish the verified identity together. Recovery cannot use a PID without its start time.
+            await PersistLaunchManifestAsync(home, manifest, CancellationToken.None).ConfigureAwait(false);
             var presentation = ToSession(manifest, home);
             var state = new SessionState(startedProcess, home, manifest, presentation, profileLock);
             createdState = state;
@@ -707,7 +708,6 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                 state.MainDesktopReady = true;
             }
 
-            await PersistLaunchManifestAsync(home, manifest, CancellationToken.None).ConfigureAwait(false);
             lock (_sync)
             {
                 state.MainDesktopLease = mainDesktopLease?.TransferToSession();
@@ -764,14 +764,16 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                 {
                     manifest.ProcessId = startedProcess.Id;
                     manifest.ProcessStartedAt = CodexProcessLifecycle.TryGetStartTime(startedProcess) ?? manifest.ProcessStartedAt;
-                    try
+                    if (manifest.ProcessStartedAt != default)
                     {
-                        await PersistLaunchManifestAsync(home, manifest, CancellationToken.None).ConfigureAwait(false);
-                    }
-                    catch
-                    {
-                        // The pre-start marker and isolated credential are still
-                        // preserved even if refreshing recovery metadata fails.
+                        try
+                        {
+                            await PersistLaunchManifestAsync(home, manifest, CancellationToken.None).ConfigureAwait(false);
+                        }
+                        catch
+                        {
+                            // The launch-attempt marker and isolated credential are still preserved.
+                        }
                     }
 
                     try

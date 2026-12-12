@@ -268,8 +268,19 @@ public class SwitchboardCodexProcessRegistryTests
         var home = Path.Combine(paths.LaunchHomesDir, $"{profile.Id:N}-2-{profile.CredentialProfileId:N}");
         var chat = Path.Combine(Directory.CreateDirectory(Path.Combine(home, "sessions")).FullName, "fixture.jsonl");
         File.WriteAllText(chat, "synthetic chat");
+        var manifest = Path.Combine(home, CodexLaunchService.ManifestFileName);
+        var published = new List<CodexManagedLaunchRecord>();
+        var fs = new FaultInjectingFileSystem(new PhysicalFileSystem())
+        {
+            OnTextWrittenAtomically = (path, content) =>
+            {
+                if (path == manifest)
+                    published.Add(CodexManagedLaunchRecord.Deserialize<CodexManagedLaunchRecord>(content)!);
+            },
+        };
 
         ServiceProvider CreateServices() => new ServiceCollection().AddSwitchboardServices(paths)
+            .AddSingleton<IFileSystem>(fs)
             .AddSingleton<ICodexRuntimeResolver, LocalFixtureRuntimeResolver>()
             .AddSingleton<IKeyBrokerInstaller, LocalFixtureBrokerInstaller>()
             .AddSingleton<ICodexRuntimeModelCatalogVerifier, LocalFixtureModelVerifier>()
@@ -279,19 +290,28 @@ public class SwitchboardCodexProcessRegistryTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         async Task LaunchAndStopAsync(ICodexLaunchService launches)
         {
+            published.Clear();
             var session = await launches.LaunchAsync(profile, timeout.Token);
             try
             {
                 Assert.Equal(home, session.CodexHomePath);
                 Assert.Equal(profile.CredentialProfileId, session.CredentialProfileId);
                 Assert.Equal("synthetic chat", File.ReadAllText(chat));
+                Assert.Contains(published, record => record.ProcessId == 0 && record.ProcessStartMayHaveBeenIssued == true);
+                var identityRecords = published.Where(record => record.ProcessId > 0).ToArray();
+                Assert.NotEmpty(identityRecords);
+                Assert.All(identityRecords, record =>
+                {
+                    Assert.Equal(session.ProcessId, record.ProcessId);
+                    Assert.Equal(session.StartedAt, record.ProcessStartedAt);
+                });
             }
             finally
             {
                 await launches.StopSessionAsync(session.Id, timeout.Token);
             }
             Assert.Empty(launches.GetRunningSessions());
-            Assert.False(File.Exists(Path.Combine(home, CodexLaunchService.ManifestFileName)));
+            Assert.False(File.Exists(manifest));
         }
 
         using (var services = CreateServices())

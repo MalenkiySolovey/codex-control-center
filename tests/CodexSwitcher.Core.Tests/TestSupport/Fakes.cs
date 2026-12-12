@@ -149,6 +149,7 @@ public sealed class FaultInjectingFileSystem : IFileSystem
 {
     private readonly IFileSystem _inner;
     public string? FailAtomicWriteForPath { get; set; }
+    public Action<string, string>? OnTextWrittenAtomically { get; set; }
 
     public FaultInjectingFileSystem(IFileSystem inner) => _inner = inner;
 
@@ -164,6 +165,7 @@ public sealed class FaultInjectingFileSystem : IFileSystem
         if (FailAtomicWriteForPath is not null && SamePath(path, FailAtomicWriteForPath))
             throw new IOException("injected write failure");
         _inner.WriteAllTextAtomic(path, contents);
+        OnTextWrittenAtomically?.Invoke(path, contents);
     }
 
     public Func<string, byte[]?>? OnReadAllBytes { get; set; }
