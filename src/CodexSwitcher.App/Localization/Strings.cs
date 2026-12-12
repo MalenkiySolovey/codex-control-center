@@ -118,16 +118,24 @@ public sealed class Strings
     public string MainCodexExplanation => R(
         "Ярлык Codex (CCC) открывает основной Codex с переключением подключений в чатах. Обычный ярлык запускает Codex без CCC. Оба режима используют одни и те же проекты и историю.",
         "Codex (CCC) opens your main Codex with per-chat connection switching. The original shortcut opens Codex without CCC. Both modes use the same projects and history.");
-    public string MainCodexCreateShortcut => R("Создать или обновить ярлык", "Create or update shortcut");
+    public string MainCodexWithCccTitle => R("Codex с CCC", "Codex with CCC");
+    public string MainCodexWithCccDescription => R("Основной Codex с переключением аккаунтов и API-провайдеров внутри чатов.", "Main Codex with per-chat account and API provider switching.");
+    public string MainCodexRegularTitle => R("Обычный Codex", "Regular Codex");
+    public string MainCodexRegularDescription => R("Оригинальный Codex без переключения подключений через CCC.", "Original Codex without CCC connection switching.");
+    public string MainCodexCreateShortcut => R("Создать ярлык", "Create shortcut");
+    public string MainCodexUpdateShortcut => R("Обновить ярлык", "Update shortcut");
+    public string MainCodexShortcutPresent => R("Ярлык Codex (CCC) принадлежит этому хранилищу настроек.", "This settings store owns the Codex (CCC) shortcut.");
+    public string MainCodexShortcutAbsent => R("Ярлык Codex (CCC) не создан.", "Codex (CCC) shortcut not created.");
+    public string MainCodexShortcutUnverified => R("Не удалось подтвердить принадлежность ярлыка. Существующий файл не будет заменён.", "Shortcut ownership could not be verified. The existing file will not be replaced.");
     public string MainCodexRemoveShortcut => R("Удалить ярлык CCC", "Remove CCC shortcut");
     public string MainCodexShortcutRemoveConfirmation => R("Удалить только ярлык Codex (CCC) с рабочего стола?", "Remove only the Codex (CCC) desktop shortcut?");
     public string MainCodexShortcutSaved => R("Ярлык Codex (CCC) обновлён.", "The Codex (CCC) shortcut is ready.");
     public string MainCodexShortcutRemoved => R("Ярлык Codex (CCC) удалён.", "The Codex (CCC) shortcut was removed.");
     public string MainCodexShortcutRefused => R("Не удалось изменить ярлык Codex (CCC). Чужой или изменённый ярлык не заменяется.", "Could not change the Codex (CCC) shortcut. Shortcuts not owned by this settings store are left untouched.");
-    public string MainCodexManagedMode => R("Управляемый (Multiplexer)", "Managed (Multiplexer)");
+    public string MainCodexManagedMode => R("Открыт с CCC", "Open with CCC");
     public string MainCodexNativeMode => R("Штатный (Codex.lnk)", "Native (Codex.lnk)");
-    public string MainCodexOpenManaged => R("Открыть Managed", "Open Managed");
-    public string MainCodexOpenNative => R("Открыть Native", "Open Native");
+    public string MainCodexOpenManaged => R("Запустить Codex с CCC", "Launch Codex with CCC");
+    public string MainCodexOpenNative => R("Запустить обычный Codex", "Launch regular Codex");
     public string MainCodexModeConfirmation => R("Сменить режим основного Codex?", "Switch the main Codex mode?");
     public string MainCodexConfirmNativeQuit => R(
         "Если CCC подтвердит, что управляемый Codex бездействует, он штатно закроет его и откроет Native с теми же данными. Активные задачи и неподтверждённые сеансы CCC не закроет.",
@@ -143,7 +151,7 @@ public sealed class Strings
     public string MainCodexCancel => R("Отмена", "Cancel");
     public string MainCodexNotDetected => R("Основное окно не обнаружено", "Main window not detected");
     public string MainCodexStateUnverified => R("Владелец или состояние не подтверждены", "Owner or state not verified");
-    public string MainCodexTransition => R("Переход…", "Transitioning…");
+    public string MainCodexTransition => R("Запускается…", "Starting…");
     public string MainCodexLaunchRefused => R("Основной Codex не запущен в управляемом режиме. Проверьте активное подключение и штатно закройте основное окно, если оно работает.", "Managed Codex was not opened. Check the active connection and quit the main Codex normally if it is running.");
     public string CodexDesktopBalanceStatusInvalidProfile => R("Профиль запуска изменился; перезапустите его, чтобы применить актуальную привязку API.", "The launch profile changed; relaunch it to apply its current API binding.");
     public string CodexDesktopBalanceStatusAmbiguousProfile => R("Найдено несколько процессов для профиля; подключение остановлено.", "Multiple processes matched this profile; attachment was stopped.");

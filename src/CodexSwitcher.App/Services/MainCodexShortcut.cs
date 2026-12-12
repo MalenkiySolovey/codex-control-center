@@ -8,11 +8,30 @@ using Microsoft.Win32.SafeHandles;
 
 namespace CodexSwitcher.App.Services;
 
+internal enum MainCodexShortcutStatus { Missing, Owned, Unverified }
+
 internal sealed class MainCodexShortcut(string desktop, string settingsRoot, string executable)
 {
     private static readonly object Gate = new();
     private readonly string _link = Path.Combine(desktop, "Codex (CCC).lnk");
     private readonly string _receipt = Path.Combine(settingsRoot, "runtime-private", "main-codex-shortcut.sha256");
+
+    internal MainCodexShortcutStatus ReadStatus()
+    {
+        lock (Gate)
+        {
+            try
+            {
+                ValidatePaths();
+                using var owned = OpenOwnedLink(out _);
+                return owned is null ? MainCodexShortcutStatus.Missing : MainCodexShortcutStatus.Owned;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+            {
+                return MainCodexShortcutStatus.Unverified;
+            }
+        }
+    }
 
     internal void CreateOrUpdate()
     {

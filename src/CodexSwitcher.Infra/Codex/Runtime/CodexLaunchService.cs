@@ -344,8 +344,10 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             ThrowIfMainDesktopShuttingDown();
             var installation = ResolveDesktopInstallation();
             var existing = FindMainDesktopSession();
-            using var ownership = existing is null ? AcquireMainDesktopLease() :
-                await StopManagedMainForTransitionAsync(existing, installation, cancellationToken).ConfigureAwait(false);
+            // Launch commands never close user windows. The separately confirmed Switch transition still owns its quit flow.
+            if (existing is not null)
+                throw new InvalidOperationException("Quit the current main Codex normally before opening regular Codex.");
+            using var ownership = AcquireMainDesktopLease();
             await Task.Run(() =>
             {
                 if (ResolveDesktopInstallation() != installation)

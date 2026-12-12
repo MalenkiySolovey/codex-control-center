@@ -44,13 +44,17 @@ public sealed class MainCodexShortcutTests
         var managed = new MainCodexShortcut(desktop, settings, executable);
         var differentStore = new MainCodexShortcut(desktop, other, executable);
         var link = Path.Combine(desktop, "Codex (CCC).lnk");
+        Assert.Equal(MainCodexShortcutStatus.Missing, managed.ReadStatus());
         File.WriteAllText(link, "existing user file");
+        Assert.Equal(MainCodexShortcutStatus.Unverified, managed.ReadStatus());
 
         Assert.Throws<InvalidOperationException>(managed.CreateOrUpdate);
         Assert.Throws<InvalidOperationException>(managed.Remove);
         Assert.Equal("existing user file", File.ReadAllText(link));
         File.Delete(link);
         managed.CreateOrUpdate();
+        Assert.Equal(MainCodexShortcutStatus.Owned, managed.ReadStatus());
+        Assert.Equal(MainCodexShortcutStatus.Unverified, differentStore.ReadStatus());
         var original = File.ReadAllBytes(link);
         Assert.Throws<InvalidOperationException>(differentStore.CreateOrUpdate);
         Assert.Throws<InvalidOperationException>(differentStore.Remove);

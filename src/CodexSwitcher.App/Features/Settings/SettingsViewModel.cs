@@ -142,9 +142,30 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         private set => SetField(ref _mainCodexStatus, value);
     }
 
+    private Services.MainCodexShortcutStatus _shortcutStatus = Services.MainCodexShortcutStatus.Unverified;
+    public string MainCodexShortcutStatus => _shortcutStatus switch
+    {
+        Services.MainCodexShortcutStatus.Owned => Loc.MainCodexShortcutPresent,
+        Services.MainCodexShortcutStatus.Missing => Loc.MainCodexShortcutAbsent,
+        _ => Loc.MainCodexShortcutUnverified,
+    };
+    public string MainCodexShortcutAction => _shortcutStatus == Services.MainCodexShortcutStatus.Owned
+        ? Loc.MainCodexUpdateShortcut : Loc.MainCodexCreateShortcut;
+
+    private MainCodexShortcut GetMainCodexShortcut() => new(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+        _paths.Root, Environment.ProcessPath ?? throw new InvalidOperationException());
+
+    private void RefreshMainCodexShortcut()
+    {
+        _shortcutStatus = GetMainCodexShortcut().ReadStatus();
+        OnPropertyChanged(nameof(MainCodexShortcutStatus));
+        OnPropertyChanged(nameof(MainCodexShortcutAction));
+    }
+
     public async Task RefreshMainCodexStateAsync()
     {
         var state = await Task.Run(() => _codexLaunchService?.ReadMainDesktopState());
+        RefreshMainCodexShortcut();
         MainCodexStatus = state switch
         {
             MainCodexDesktopState.Managed => Loc.MainCodexManagedMode,
@@ -186,8 +207,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
     {
         try
         {
-            var shortcut = new MainCodexShortcut(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
-                _paths.Root, Environment.ProcessPath ?? throw new InvalidOperationException());
+            var shortcut = GetMainCodexShortcut();
             if (createOrUpdate) shortcut.CreateOrUpdate();
             else shortcut.Remove();
             StatusSeverity = InfoBarSeverity.Success;
@@ -199,6 +219,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
             StatusSeverity = InfoBarSeverity.Warning;
             StatusMessage = Loc.MainCodexShortcutRefused;
         }
+        finally { RefreshMainCodexShortcut(); }
     }
 
     private string _detectedExecutablePath = "Loading…";

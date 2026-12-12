@@ -113,21 +113,7 @@ public sealed partial class SettingsWindow : Window
     {
         if (_mainModeCommandInProgress) return;
         _mainModeCommandInProgress = true;
-        try
-        {
-            var loc = ViewModel.Loc;
-            var dialog = new ContentDialog
-            {
-                XamlRoot = ((FrameworkElement)Content).XamlRoot,
-                Title = loc.MainCodexModeConfirmation,
-                Content = managed ? loc.MainCodexQuitBeforeSwitch : loc.MainCodexConfirmNativeQuit,
-                PrimaryButtonText = managed ? loc.MainCodexOpenManaged : loc.MainCodexOpenNative,
-                CloseButtonText = loc.MainCodexCancel,
-                DefaultButton = ContentDialogButton.Close,
-            };
-            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
-                await ViewModel.OpenMainCodexModeAsync(managed);
-        }
+        try { await ViewModel.OpenMainCodexModeAsync(managed); }
         finally { _mainModeCommandInProgress = false; }
     }
 

@@ -33,14 +33,29 @@
                     <TextBlock Text="{x:Bind ViewModel.Loc.MainCodexSection}" FontSize="16" FontWeight="SemiBold" />
                     <TextBlock Text="{x:Bind ViewModel.Loc.MainCodexExplanation}" TextWrapping="Wrap" Opacity="0.85" />
                     <TextBlock Text="{x:Bind ViewModel.MainCodexStatus, Mode=OneWay}" TextWrapping="Wrap" />
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button Content="{x:Bind ViewModel.Loc.MainCodexOpenManaged}" Click="OnOpenManagedMainCodexClick" />
-                        <Button Content="{x:Bind ViewModel.Loc.MainCodexOpenNative}" Click="OnOpenNativeMainCodexClick" />
-                    </StackPanel>
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button Content="{x:Bind ViewModel.Loc.MainCodexCreateShortcut}" Click="OnSaveMainCodexShortcutClick" />
-                        <Button Content="{x:Bind ViewModel.Loc.MainCodexRemoveShortcut}" Click="OnRemoveMainCodexShortcutClick" />
-                    </StackPanel>
+                    <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1" CornerRadius="8" Padding="16">
+                        <StackPanel Spacing="8">
+                            <TextBlock Text="{x:Bind ViewModel.Loc.MainCodexWithCccTitle}" FontWeight="SemiBold" />
+                            <TextBlock Text="{x:Bind ViewModel.Loc.MainCodexWithCccDescription}" TextWrapping="Wrap" />
+                            <Button Content="{x:Bind ViewModel.Loc.MainCodexOpenManaged}" Click="OnOpenManagedMainCodexClick" />
+                            <TextBlock Text="{x:Bind ViewModel.MainCodexShortcutStatus, Mode=OneWay}" TextWrapping="Wrap" Opacity="0.85" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button Content="{x:Bind ViewModel.MainCodexShortcutAction, Mode=OneWay}" Click="OnSaveMainCodexShortcutClick" />
+                                <Button Content="{x:Bind ViewModel.Loc.MainCodexRemoveShortcut}" Click="OnRemoveMainCodexShortcutClick" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                    <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1" CornerRadius="8" Padding="16">
+                        <StackPanel Spacing="8">
+                            <TextBlock Text="{x:Bind ViewModel.Loc.MainCodexRegularTitle}" FontWeight="SemiBold" />
+                            <TextBlock Text="{x:Bind ViewModel.Loc.MainCodexRegularDescription}" TextWrapping="Wrap" />
+                            <Button Content="{x:Bind ViewModel.Loc.MainCodexOpenNative}" Click="OnOpenNativeMainCodexClick" />
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
 
                 <!-- About Card -->
