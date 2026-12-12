@@ -867,8 +867,18 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             return;
         }
 
-        await CodexProcessLifecycle.StopAsync(state.Process, state.Presentation.RuntimeKind, sessionId,
-            DesktopExitSupervisor, state.Manifest.DesktopExitSupervisor, cancellationToken).ConfigureAwait(false);
+        // The Exited observer also completes the session and disposes this Process.
+        await state.CompletionGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (state.IsCompleted) return;
+            await CodexProcessLifecycle.StopAsync(state.Process, state.Presentation.RuntimeKind, sessionId,
+                DesktopExitSupervisor, state.Manifest.DesktopExitSupervisor, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            state.CompletionGate.Release();
+        }
         await CompleteSessionAsync(state).ConfigureAwait(false);
     }
 
@@ -1273,7 +1283,6 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         var route = provider is null ? null : BuildProfileRoute(provider, toolPolicy, credentialCommand);
         var trusted = new CodexIsolatedConfig(model, route, modelOverrides, catalogPath, sharedSqliteHome)
         {
-            SelectedReasoningEffort = provider?.ModelInventory?.Models.FirstOrDefault(item => item.Slug == model)?.UserReasoning?.DefaultEffort,
             DesktopVersion = desktopVersion,
         };
         var runtimeIdentity = ReadRuntimeIdentity(executable, desktopVersion);
@@ -1370,7 +1379,6 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                 Provider = route,
                 ModelOverrides = inventory?.UserOverrides ?? provider.ModelOverrides,
                 CatalogPath = catalog,
-                SelectedReasoningEffort = inventory?.UserReasoning?.DefaultEffort
             };
         }
 

@@ -176,7 +176,6 @@ public sealed partial class CodexLaunchService
         var modelEntry = provider.ModelInventory?.Models.FirstOrDefault(item => item.Slug == model);
         var configuration = new CodexIsolatedConfig(model, route, modelEntry?.UserOverrides ?? provider.ModelOverrides, catalog)
         {
-            SelectedReasoningEffort = modelEntry?.UserReasoning?.DefaultEffort,
             DesktopVersion = context.DesktopVersion,
         };
         files.EnsureConfiguration();

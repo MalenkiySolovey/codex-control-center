@@ -2,6 +2,8 @@ using Codex.RuntimeKit.Lifecycle;
 using System.Diagnostics;
 using System.Text.Json;
 using CodexSwitcher.App.Composition;
+using Codex.RuntimeKit.Configuration;
+using Llm.ProviderKit.Models;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -288,7 +290,7 @@ public class SwitchboardCodexProcessRegistryTests
             .BuildServiceProvider();
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        async Task LaunchAndStopAsync(ICodexLaunchService launches)
+        async Task LaunchAndStopAsync(ICodexLaunchService launches, string? explicitEffort = null)
         {
             published.Clear();
             var session = await launches.LaunchAsync(profile, timeout.Token);
@@ -297,6 +299,11 @@ public class SwitchboardCodexProcessRegistryTests
                 Assert.Equal(home, session.CodexHomePath);
                 Assert.Equal(profile.CredentialProfileId, session.CredentialProfileId);
                 Assert.Equal("synthetic chat", File.ReadAllText(chat));
+                var effective = CodexProfileConfiguration.ReadModelSettings(File.ReadAllText(Path.Combine(home, "config.toml")));
+                Assert.Equal(explicitEffort, effective.ReasoningEffort);
+                var profileFiles = paths.GetCodexProfileFiles(profile.CredentialProfileId, api: true);
+                using var catalog = JsonDocument.Parse(File.ReadAllText(profileFiles.CatalogPath!));
+                Assert.Equal("medium", catalog.RootElement.GetProperty("models")[0].GetProperty("default_reasoning_level").GetString());
                 Assert.Contains(published, record => record.ProcessId == 0 && record.ProcessStartMayHaveBeenIssued == true);
                 var identityRecords = published.Where(record => record.ProcessId > 0).ToArray();
                 Assert.NotEmpty(identityRecords);
@@ -326,6 +333,15 @@ public class SwitchboardCodexProcessRegistryTests
                     BaseUrl = "https://example.invalid/v1",
                     StableCodexProviderId = ApiProviderProfile.GenerateStableCodexProviderId(id),
                     SelectedModel = "deepseek-v4.1-flash",
+                    ModelInventory = new ApiProviderModelInventory
+                    {
+                        Models = [new ApiProviderModelItem
+                        {
+                            Slug = "deepseek-v4.1-flash",
+                            UserReasoning = new ModelReasoningCapabilities(["low", "medium"], "medium",
+                                new ModelCapabilityEvidence(ModelCapabilityEvidenceState.Declared, "test-override", DateTimeOffset.UnixEpoch)),
+                        }],
+                    },
                 });
             }
 
@@ -335,8 +351,10 @@ public class SwitchboardCodexProcessRegistryTests
             await LaunchAndStopAsync(launches);
         }
 
+        var userConfig = paths.GetCodexProfileFiles(secondProviderId, api: true).ConfigurationPath;
+        File.AppendAllText(userConfig, "\nmodel_reasoning_effort = \"low\"\n");
         using var restarted = CreateServices();
-        await LaunchAndStopAsync(restarted.GetRequiredService<ICodexLaunchService>());
+        await LaunchAndStopAsync(restarted.GetRequiredService<ICodexLaunchService>(), explicitEffort: "low");
         Assert.Equal(home, Assert.Single(Directory.EnumerateDirectories(paths.LaunchHomesDir)));
     }
 
