@@ -160,6 +160,193 @@ public class SwitchboardCodexProcessRegistryTests
     }
 
     [Fact]
+    public async Task LaunchService_ChangingConnectionCannotBypassPendingRecoveryInNonemptyHome()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        using var temp = new TempDir();
+        var paths = new AppPaths(temp.Root, temp.Combine("codex-home"), temp.Combine("legacy"));
+        var profile = new CodexLaunchProfile
+        {
+            Name = "Persistent fixture",
+            RuntimeKind = CodexLaunchRuntimeKind.Cli,
+            TargetKind = CodexLaunchTargetKind.ApiProvider,
+            CredentialProfileId = Guid.NewGuid(),
+            WorkingDirectory = temp.Root,
+        };
+        var home = Path.Combine(paths.LaunchHomesDir, $"{profile.Id:N}-2-{profile.CredentialProfileId:N}");
+        var sessions = Directory.CreateDirectory(Path.Combine(home, "sessions"));
+        var chat = Path.Combine(sessions.FullName, "fixture.jsonl");
+        File.WriteAllText(chat, "synthetic chat");
+        var marker = Path.Combine(home, CodexLaunchService.ManifestFileName);
+        var record = new CodexManagedLaunchRecord
+        {
+            SessionId = Guid.NewGuid(),
+            RuntimeKind = CodexLaunchRuntimeKind.Cli,
+            ProcessStartMayHaveBeenIssued = true,
+        }.Serialize();
+        File.WriteAllText(marker, record);
+        profile.CredentialProfileId = Guid.NewGuid();
+
+        using var services = new ServiceCollection().AddSwitchboardServices(paths)
+            .AddSingleton<ICodexRuntimeResolver, LocalFixtureRuntimeResolver>().BuildServiceProvider();
+        var launches = services.GetRequiredService<ICodexLaunchService>();
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => launches.LaunchAsync(profile));
+
+        Assert.Contains("prior session", error.Message);
+        Assert.Equal("synthetic chat", File.ReadAllText(chat));
+        Assert.Equal(record, File.ReadAllText(marker));
+        Assert.Equal(home, Assert.Single(Directory.EnumerateDirectories(paths.LaunchHomesDir)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PersistentHome_StaysWithProfileIdAcrossRuntimeAndConnectionChanges(bool legacy)
+    {
+        using var temp = new TempDir();
+        var profile = new CodexLaunchProfile
+        {
+            RuntimeKind = CodexLaunchRuntimeKind.Desktop,
+            TargetKind = CodexLaunchTargetKind.ApiProvider,
+            CredentialProfileId = Guid.NewGuid(),
+        };
+        var home = temp.Combine(legacy ? $"{profile.Id:N}-2-{profile.CredentialProfileId:N}-desktop" : $"{profile.Id:N}");
+        Assert.Equal(legacy ? temp.Combine($"{profile.Id:N}") : home,
+            CodexLaunchService.GetHomePath(temp.Root, profile));
+
+        Directory.CreateDirectory(Path.Combine(home, "user-data"));
+        var projects = Path.Combine(home, "user-data", "project-sentinel.json");
+        File.WriteAllText(projects, "synthetic project metadata");
+        Directory.CreateDirectory(temp.Combine($"{Guid.NewGuid():N}"));
+
+        profile.TargetKind = CodexLaunchTargetKind.ChatGptAccount;
+        profile.RuntimeKind = CodexLaunchRuntimeKind.Cli;
+        profile.CredentialProfileId = Guid.NewGuid();
+
+        Assert.Equal(home, CodexLaunchService.GetHomePath(temp.Root, profile));
+        Assert.Equal("synthetic project metadata", File.ReadAllText(projects));
+    }
+
+    [Fact]
+    public void PersistentHome_RefusesToChooseBetweenTwoExistingHistories()
+    {
+        using var temp = new TempDir();
+        var profile = new CodexLaunchProfile { CredentialProfileId = Guid.NewGuid() };
+        var canonical = Directory.CreateDirectory(temp.Combine($"{profile.Id:N}"));
+        var legacy = Directory.CreateDirectory(temp.Combine($"{profile.Id:N}-2-{profile.CredentialProfileId:N}"));
+        var canonicalChat = Path.Combine(canonical.FullName, "fixture.jsonl");
+        var legacyChat = Path.Combine(legacy.FullName, "fixture.jsonl");
+        File.WriteAllText(canonicalChat, "canonical chat");
+        File.WriteAllText(legacyChat, "legacy chat");
+
+        var error = Assert.Throws<InvalidOperationException>(() => CodexLaunchService.GetHomePath(temp.Root, profile));
+
+        Assert.Contains("More than one saved home", error.Message);
+        Assert.Equal("canonical chat", File.ReadAllText(canonicalChat));
+        Assert.Equal("legacy chat", File.ReadAllText(legacyChat));
+    }
+
+    [Fact]
+    public async Task PersistentHome_SurvivesStopConnectionChangeAndLaunchServiceRestart()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        using var temp = new TempDir();
+        var paths = new AppPaths(temp.Root, temp.Combine("codex-home"), temp.Combine("legacy"));
+        var profile = new CodexLaunchProfile
+        {
+            Name = "Persistent fixture",
+            RuntimeKind = CodexLaunchRuntimeKind.Cli,
+            TargetKind = CodexLaunchTargetKind.ApiProvider,
+            CredentialProfileId = Guid.NewGuid(),
+            WorkingDirectory = temp.Root,
+            Arguments = "/d /c \"ping -n 3 127.0.0.1 > nul\"",
+        };
+        var secondProviderId = Guid.NewGuid();
+        var home = Path.Combine(paths.LaunchHomesDir, $"{profile.Id:N}-2-{profile.CredentialProfileId:N}");
+        var chat = Path.Combine(Directory.CreateDirectory(Path.Combine(home, "sessions")).FullName, "fixture.jsonl");
+        File.WriteAllText(chat, "synthetic chat");
+
+        ServiceProvider CreateServices() => new ServiceCollection().AddSwitchboardServices(paths)
+            .AddSingleton<ICodexRuntimeResolver, LocalFixtureRuntimeResolver>()
+            .AddSingleton<IKeyBrokerInstaller, LocalFixtureBrokerInstaller>()
+            .AddSingleton<ICodexRuntimeModelCatalogVerifier, LocalFixtureModelVerifier>()
+            .AddSingleton<ICodexModelCatalogService>(sp => new CodexModelCatalogService(sp.GetRequiredService<IFileSystem>(), paths))
+            .BuildServiceProvider();
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        async Task LaunchAndStopAsync(ICodexLaunchService launches)
+        {
+            var session = await launches.LaunchAsync(profile, timeout.Token);
+            try
+            {
+                Assert.Equal(home, session.CodexHomePath);
+                Assert.Equal(profile.CredentialProfileId, session.CredentialProfileId);
+                Assert.Equal("synthetic chat", File.ReadAllText(chat));
+            }
+            finally
+            {
+                await launches.StopSessionAsync(session.Id, timeout.Token);
+            }
+            Assert.Empty(launches.GetRunningSessions());
+            Assert.False(File.Exists(Path.Combine(home, CodexLaunchService.ManifestFileName)));
+        }
+
+        using (var services = CreateServices())
+        {
+            foreach (var id in new[] { profile.CredentialProfileId, secondProviderId })
+            {
+                services.GetRequiredService<IApiKeySecretStore>().SaveApiKey(id, "synthetic-inference-key");
+                services.GetRequiredService<IApiProviderStore>().Save(new ApiProviderProfile
+                {
+                    Id = id,
+                    Nickname = "Fixture provider",
+                    BaseUrl = "https://example.invalid/v1",
+                    StableCodexProviderId = ApiProviderProfile.GenerateStableCodexProviderId(id),
+                    SelectedModel = "deepseek-v4.1-flash",
+                });
+            }
+
+            var launches = services.GetRequiredService<ICodexLaunchService>();
+            await LaunchAndStopAsync(launches);
+            profile.CredentialProfileId = secondProviderId;
+            await LaunchAndStopAsync(launches);
+        }
+
+        using var restarted = CreateServices();
+        await LaunchAndStopAsync(restarted.GetRequiredService<ICodexLaunchService>());
+        Assert.Equal(home, Assert.Single(Directory.EnumerateDirectories(paths.LaunchHomesDir)));
+    }
+
+    [Fact]
+    public async Task Recovery_UsesRecordedCliRuntimeEvenInLegacyDesktopHome()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        using var temp = new TempDir();
+        var paths = new AppPaths(temp.Root, temp.Combine("codex-home"), temp.Combine("legacy"));
+        using var process = StartLongRunningLocalProcess();
+        try
+        {
+            SaveDesktopManifest(paths, process.Id, process.StartTime.ToUniversalTime(), runtimeKindRecorded: true);
+            using var services = new ServiceCollection().AddSwitchboardServices(paths).BuildServiceProvider();
+            var launches = services.GetRequiredService<ICodexLaunchService>();
+
+            Assert.Equal(CodexLaunchRuntimeKind.Cli, Assert.Single(launches.GetRunningSessions()).RuntimeKind);
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync();
+            }
+        }
+    }
+
+    [Fact]
     public void CodexProcessManager_FiltersOutOwnedProcessFromFoundList()
     {
         var registry = new SwitchboardCodexProcessRegistry();
@@ -212,7 +399,7 @@ public class SwitchboardCodexProcessRegistryTests
     }
 
     private static string SaveDesktopManifest(AppPaths paths, int processId, DateTime processStartedAt,
-        bool desktop = true, bool primary = false)
+        bool desktop = true, bool primary = false, bool runtimeKindRecorded = false)
     {
         var launchProfileId = Guid.NewGuid();
         var credentialProfileId = Guid.NewGuid();
@@ -226,6 +413,7 @@ public class SwitchboardCodexProcessRegistryTests
             launchProfileId,
             targetKind = CodexLaunchTargetKind.ApiProvider,
             runtimeKind = CodexLaunchRuntimeKind.Cli, // Legacy records relied on the Desktop home suffix.
+            runtimeKindRecorded,
             credentialProfileId,
             processId,
             processStartedAt,
@@ -248,5 +436,35 @@ public class SwitchboardCodexProcessRegistryTests
             CreateNoWindow = true,
         });
         return process ?? throw new InvalidOperationException("Could not start the local process used by this test.");
+    }
+
+    private sealed class LocalFixtureRuntimeResolver : ICodexRuntimeResolver
+    {
+        public CodexRuntimeInfo ResolveCurrentRuntime(string? overridePath = null) =>
+            new(Path.Combine(Environment.SystemDirectory, "cmd.exe"), null, null, CodexRuntimeCapabilities.Default);
+
+        public IReadOnlyList<CodexRuntimeCandidate> EnumerateCandidates() => [];
+
+        public bool ValidateExecutable(string path, out string? version, out string? errorMessage) =>
+            throw new NotSupportedException();
+    }
+
+    private sealed class LocalFixtureBrokerInstaller : IKeyBrokerInstaller
+    {
+        public string BrokerExecutablePath => Path.Combine(Environment.SystemDirectory, "cmd.exe");
+        public bool IsInstalledAndValid() => true;
+        public string EnsureInstalled(string? explicitSourcePath = null) => BrokerExecutablePath;
+    }
+
+    private sealed class LocalFixtureModelVerifier : ICodexRuntimeModelCatalogVerifier
+    {
+        public Task<CodexRuntimeModelCatalogVerification> VerifyAsync(string expectedProvider, string expectedSelectedModel,
+            IReadOnlyCollection<string> expectedEnabledModels, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<CodexRuntimeModelCatalogVerification> VerifyAtHomeAsync(string codexHome, string expectedProvider,
+            string expectedSelectedModel, IReadOnlyCollection<string> expectedEnabledModels,
+            CancellationToken cancellationToken = default) => Task.FromResult(
+                new CodexRuntimeModelCatalogVerification(true, expectedEnabledModels));
     }
 }

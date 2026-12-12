@@ -353,7 +353,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         var arguments = CodexProcessLauncher.ParseProfileArguments(profile.Arguments);
         CodexProfileConfiguration.ValidateLaunchArguments(arguments);
         var workingDirectory = CodexProcessLauncher.ResolveWorkingDirectory(profile.WorkingDirectory);
-        var home = GetHomePath(profile);
+        var home = GetHomePath(_paths.LaunchHomesDir, profile);
         var mainHome = profile.UseMainDesktop
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex") : null;
         string? mainDesktopData = null;
@@ -362,6 +362,8 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             (mainDesktopData, mainDesktopStartupPath) = ResolveMainDesktopData(desktopInstallation!);
         using var mainDesktopLease = mainDesktopData is null ? null : MainCodexDesktopLease.Acquire(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+        CodexProfileFiles.ValidateLocalPath(GetManifestPath(home));
+        CodexProfileFiles.ValidateLocalPath(CodexRuntimeAuthFile.GetPath(home));
         if (_fs.FileExists(GetManifestPath(home)) || _fs.FileExists(CodexRuntimeAuthFile.GetPath(home)))
         {
             throw new InvalidOperationException(
@@ -622,6 +624,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
                 LaunchProfileId = profile.Id,
                 TargetKind = profile.TargetKind,
                 RuntimeKind = profile.RuntimeKind,
+                RuntimeKindRecorded = true,
                 CredentialProfileId = profile.CredentialProfileId,
                 CredentialOwnerId = credentialOwnerId,
                 CredentialRevision = credentialRevision,
@@ -898,6 +901,8 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
             LaunchManifest? manifest;
             try
             {
+                CodexProfileFiles.ValidateLocalPath(manifestPath);
+                CodexProfileFiles.ValidateLocalPath(CodexRuntimeAuthFile.GetPath(home));
                 manifest = CodexManagedLaunchRecord.Deserialize<LaunchManifest>(_fs.ReadAllText(manifestPath));
             }
             catch
@@ -1472,13 +1477,42 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
         catch { }
     }
 
-    private string GetHomePath(CodexLaunchProfile profile)
+    internal static string GetHomePath(string root, CodexLaunchProfile profile)
     {
-        // Preserve the original CLI home path for profiles saved before runtime support.
         var runtimeSuffix = profile.RuntimeKind == CodexLaunchRuntimeKind.Desktop ? "-desktop" : string.Empty;
-        return Path.Combine(
-            _paths.LaunchHomesDir,
-            $"{profile.Id:N}-{(int)profile.TargetKind}-{profile.CredentialProfileId:N}{runtimeSuffix}");
+        var id = profile.Id.ToString("N");
+        if (profile.UseMainDesktop)
+        {
+            // The retained companion path has separate ownership and is not a persistent additional profile.
+            return Path.Combine(root, $"{id}-{(int)profile.TargetKind}-{profile.CredentialProfileId:N}{runtimeSuffix}");
+        }
+
+        CodexProfileFiles.ValidateLocalPath(root);
+        var canonical = Path.Combine(root, id);
+        if (!Directory.Exists(root)) return canonical;
+
+        var matches = Directory.EnumerateDirectories(root)
+            .Where(path => IsHomeForProfile(Path.GetFileName(path), id))
+            .Take(2)
+            .ToArray();
+        // Reuse a unique legacy home in place. Multiple paths may contain distinct histories;
+        // do not select by current credential, recency, or apparent emptiness.
+        return matches.Length switch
+        {
+            0 => canonical,
+            1 => matches[0],
+            _ => throw new InvalidOperationException(
+                $"More than one saved home exists for this launch profile under '{root}' (profile ID {id}). No home was selected or changed. Resolve the saved homes before launching again."),
+        };
+    }
+
+    private static bool IsHomeForProfile(string directoryName, string id)
+    {
+        if (directoryName.Equals(id, StringComparison.OrdinalIgnoreCase)) return true;
+        var parts = directoryName.Split('-');
+        return parts.Length is 3 or 4 && parts[0].Equals(id, StringComparison.OrdinalIgnoreCase) &&
+            parts[1] is "1" or "2" && Guid.TryParseExact(parts[2], "N", out _) &&
+            (parts.Length == 3 || parts[3].Equals("desktop", StringComparison.OrdinalIgnoreCase));
     }
 
     private static string GetManifestPath(string home) => Path.Combine(home, ManifestFileName);
@@ -1575,6 +1609,9 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
 
     private CodexLaunchRuntimeKind ResolveRuntimeKind(LaunchManifest manifest, string home)
     {
+        if (manifest.RuntimeKindRecorded && manifest.RuntimeKind is { } recorded && Enum.IsDefined(recorded))
+            return recorded;
+
         // The directory suffix is the original runtime identity marker. It must
         // take precedence because older manifests serialized the enum's default
         // value (CLI) even for Desktop profiles.
@@ -1629,6 +1666,7 @@ public sealed partial class CodexLaunchService : ICodexLaunchService, ICodexMana
     private sealed class LaunchManifest : CodexManagedLaunchRecord
     {
         public Guid LaunchProfileId { get; set; }
+        public bool RuntimeKindRecorded { get; set; }
         public bool UseManagedWorkspace { get; set; }
         public bool UseMultipleProviders { get; set; }
         public string? DesktopUserDataDirectory { get; set; }
