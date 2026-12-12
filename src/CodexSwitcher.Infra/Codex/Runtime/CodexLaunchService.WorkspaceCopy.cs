@@ -6,6 +6,57 @@ namespace CodexSwitcher.Infra.Codex.Runtime;
 
 public sealed partial class CodexLaunchService
 {
+    public bool CanReceiveWorkspaceCopy(CodexLaunchProfile source, CodexLaunchProfile destination)
+    {
+        if (source.Id == destination.Id || !IsIsolatedDesktop(source) || !IsIsolatedDesktop(destination) ||
+            source.TargetKind != destination.TargetKind ||
+            (source.TargetKind == CodexLaunchTargetKind.ApiProvider &&
+                source.CredentialProfileId != destination.CredentialProfileId)) return false;
+        try
+        {
+            var home = GetHomePath(_paths.LaunchHomesDir, destination);
+            CodexProfileFiles.ValidateLocalPath(home);
+            return !Directory.Exists(home) && !File.Exists(home);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return false;
+        }
+    }
+
+    public Task CopyWorkspaceAsync(CodexLaunchProfile source, CodexLaunchProfile destination,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_settings.CodexLaunchProfiles.Contains(source) || !_settings.CodexLaunchProfiles.Contains(destination) ||
+            !CanReceiveWorkspaceCopy(source, destination))
+            throw new InvalidOperationException("Choose a new, compatible Desktop profile.");
+
+        return Task.Run(() =>
+        {
+            var installation = ResolveDesktopInstallation();
+            if (!CodexStoppedWorkspaceReceipt.IsQualified(installation))
+                throw new NotSupportedException("This Desktop version has not been qualified for offline copies.");
+            var provider = destination.TargetKind == CodexLaunchTargetKind.ChatGptAccount ? "openai" :
+                _providerStore.GetById(destination.CredentialProfileId)?.StableCodexProviderId;
+            if (string.IsNullOrWhiteSpace(provider))
+                throw new InvalidOperationException("The selected API provider is unavailable.");
+            using var lease = ReserveWorkspaceCopy(source, destination);
+            var publication = CodexWorkspaceCopyPublication.Begin(lease.DestinationHome);
+            publication.Prepare((batch, _) =>
+            {
+                var staged = lease.StageNativeProjection(batch, cancellationToken);
+                // A profile may have been edited since the source was stopped. Native
+                // thread/list filters by provider, even if the UI labels still match.
+                using var state = new CodexWorkspaceSqlite(Path.Combine(staged, "state_5.sqlite"));
+                if (state.Read("SELECT 1 FROM threads WHERE model_provider IS NOT ? LIMIT 1", provider).Count != 0)
+                    throw new InvalidDataException("This workspace contains threads for another model provider.");
+            });
+            if (ResolveDesktopInstallation() != installation)
+                throw new InvalidOperationException("Codex Desktop changed while copying the workspace.");
+            publication.Publish(cancellationToken);
+        }, cancellationToken);
+    }
+
     internal CodexStoppedWorkspaceCopyLease ReserveWorkspaceCopy(CodexLaunchProfile source, CodexLaunchProfile destination)
     {
         ValidateProfile(source);

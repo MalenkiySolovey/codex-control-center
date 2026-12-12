@@ -1263,6 +1263,12 @@
                                                     <TextBlock Text="Launch" />
                                                 </StackPanel>
                                             </Button>
+                                            <Button Click="OnCopyWorkspaceClick"
+                                                    Visibility="{x:Bind CanCopyWorkspace, Mode=OneTime, Converter={StaticResource BoolToVis}}"
+                                                    AutomationProperties.Name="{x:Bind CopyWorkspaceLabel}"
+                                                    ToolTipService.ToolTip="{x:Bind CopyWorkspaceLabel}">
+                                                <FontIcon Glyph="&#xE8C8;" FontSize="13" />
+                                            </Button>
                                             <Button Click="OnEditLaunchProfileClick"
                                                     ToolTipService.ToolTip="Edit profile">
                                                 <FontIcon Glyph="&#xE70F;" FontSize="13" />

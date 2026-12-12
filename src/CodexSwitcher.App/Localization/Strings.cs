@@ -221,6 +221,23 @@ public sealed class Strings
     public string LaunchProfileShareChatsDisabled => R(
         "Устаревшее совместное хранилище отключено. Профиль и данные сохранены. Для изолированного запуска создайте новый профиль; история основного Codex не будет перенесена.",
         "Legacy live sharing is disabled. The profile and its data were kept. Create a new profile for an isolated launch; the primary Codex history will not be transferred.");
+    public string CopyWorkspace => R("Копировать рабочую область", "Copy workspace");
+    public string CopyWorkspaceIntro(string name) => R(
+        $"Источник «{name}». После Stop выберите ещё не запускавшийся отдельный профиль Desktop. Скопируются нативные проекты, чаты, история, поддерживаемые Goal и PNG. Файлы проектов останутся в исходных папках.",
+        $"From “{name}”. After Stop, choose an unused, separate Desktop profile. Copies native projects, chats, history, supported Goals and PNGs. Project files stay in their original folders.");
+    public string CopyWorkspaceNotice => R(
+        "Это разовая копия без синхронизации. История станет доступна выбранному профилю. Авторизация и настройки останутся раздельными. Перенесённые ходы начнутся с прав на чтение и подтверждением по запросу. Проверьте проект и права до отправки.",
+        "This is a one-time copy. The selected profile will have access to the history. Credentials and settings stay separate. Copied turns start read-only with approvals on request. Check the project and permissions before sending.");
+    public string CopyWorkspaceEmpty => R(
+        "Сначала создайте отдельный профиль Desktop и пока не запускайте его. Для API выберите то же подключение, для ChatGPT — профиль ChatGPT. Оставьте управляемую область выключенной, а аргументы пустыми.",
+        "Create a separate Desktop profile and leave it unlaunched. Use the same API connection or another ChatGPT profile for ChatGPT. Keep managed workspace off and arguments empty.");
+    public string CopyWorkspaceDone => R("Копия создана", "Workspace copied");
+    public string CopyWorkspaceOpen(string name) => R($"Нажмите Launch на карточке «{name}», чтобы открыть копию.", $"Select Launch on “{name}” to open the copy.");
+    public string CopyWorkspaceFailed => R("Не удалось скопировать рабочую область", "Could not copy workspace");
+    public string CopyWorkspaceStop => R("Завершите задачи и нажмите Stop на карточке источника. Проверьте подключение и выберите новый профиль.", "Finish pending work, select Stop on the source card, check the connection and choose an unused profile.");
+    public string CopyWorkspaceUnsupported => R("Проверьте незавершённые ходы, очередь, активные Goal, типы вложений, проекты и совместимость провайдеров.", "Check pending turns, queued input, active Goals, attachment types, projects and provider compatibility.");
+    public string CopyWorkspaceVersion => R("Эта версия Desktop не проверена для копирования.", "This Desktop build has not been verified for copies.");
+    public string CopyWorkspaceStorage => R("Проверьте свободное место, доступ к папкам и отсутствие работающих экземпляров этих профилей.", "Check available space, folder access and that neither profile is in use.");
     public string LaunchProfileManagedWorkspace => R("Управляемая рабочая область Codex", "Managed Codex workspace");
     public string LaunchProfileMultipleProviders => R("Несколько подключений в одном окне", "Multiple connections in one window");
     public string LaunchProfileUseForNewChats => R("Выбрать для новых чатов", "Use for new chats");

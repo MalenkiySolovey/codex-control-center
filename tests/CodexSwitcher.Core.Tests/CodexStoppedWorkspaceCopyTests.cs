@@ -7,6 +7,27 @@ namespace CodexSwitcher.Core.Tests;
 public sealed class CodexStoppedWorkspaceCopyTests
 {
     [Fact]
+    public void DestinationPickerExcludesUsedHomesSharedProfilesAndDifferentApiRoutes()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var temp = new TempDir();
+        var paths = new AppPaths(temp.Root, temp.Combine("codex"), temp.Combine("legacy"));
+        using var services = new ServiceCollection().AddSwitchboardServices(paths).BuildServiceProvider();
+        var service = services.GetRequiredService<ICodexLaunchService>();
+        var source = CreateProfile();
+        var destination = CreateProfile();
+        Assert.False(service.CanReceiveWorkspaceCopy(source, destination));
+        destination.CredentialProfileId = source.CredentialProfileId;
+        Assert.True(service.CanReceiveWorkspaceCopy(source, destination));
+        Assert.False(service.CanReceiveWorkspaceCopy(source, source));
+        destination.UseManagedWorkspace = true;
+        Assert.False(service.CanReceiveWorkspaceCopy(source, destination));
+        destination.UseManagedWorkspace = false;
+        Directory.CreateDirectory(Path.Combine(paths.LaunchHomesDir, $"{destination.Id:N}"));
+        Assert.False(service.CanReceiveWorkspaceCopy(source, destination));
+    }
+
+    [Fact]
     public void CopyReservationKeepsBothProfilesLockedUntilDisposed()
     {
         if (!OperatingSystem.IsWindows()) return;

@@ -402,6 +402,33 @@ public sealed partial class LaunchProfilesViewModel : ObservableObject, IDisposa
         _notifications.ShowSuccess("Launch profile saved", $"'{saved.Name}' is ready to launch.");
     }
 
+    public CodexLaunchProfileItemViewModel[] CopyDestinations(CodexLaunchProfileItemViewModel source) =>
+        !source.CanCopyWorkspace ? [] : Profiles.Where(item => item.CanCopyWorkspace &&
+            _launchService.CanReceiveWorkspaceCopy(source.Profile, item.Profile)).ToArray();
+
+    public async Task CopyWorkspaceAsync(CodexLaunchProfileItemViewModel source, CodexLaunchProfileItemViewModel destination)
+    {
+        try
+        {
+            if (!CopyDestinations(source).Any(item => ReferenceEquals(item.Profile, destination.Profile)))
+                throw new InvalidOperationException();
+            await _launchService.CopyWorkspaceAsync(source.Profile, destination.Profile);
+            _notifications.ShowSuccess(Loc.CopyWorkspaceDone, Loc.CopyWorkspaceOpen(destination.Name));
+        }
+        catch (Exception ex)
+        {
+            // SQLite, filesystem and JSON errors can contain private paths or thread data.
+            _notifications.ShowError(Loc.CopyWorkspaceFailed, ex switch
+            {
+                NotSupportedException => Loc.CopyWorkspaceVersion,
+                InvalidDataException => Loc.CopyWorkspaceUnsupported,
+                IOException or UnauthorizedAccessException => Loc.CopyWorkspaceStorage,
+                _ => Loc.CopyWorkspaceStop,
+            });
+        }
+        finally { Refresh(); }
+    }
+
     [RelayCommand]
     private async Task ToggleProfileAsync(CodexLaunchProfileItemViewModel? item)
     {

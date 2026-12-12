@@ -592,6 +592,52 @@ public sealed partial class ShellView : UserControl
             ViewModel.LaunchProfiles.ToggleProfileCommand.Execute(item);
     }
 
+    private async void OnCopyWorkspaceClick(object sender, RoutedEventArgs e)
+    {
+        if (LaunchProfileItemOf(sender) is not { CanCopyWorkspace: true } source) return;
+        var profiles = ViewModel.LaunchProfiles;
+        var options = profiles.CopyDestinations(source);
+        var body = new StackPanel { Spacing = 12 };
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot, Title = Loc.CopyWorkspace, Content = new ScrollViewer { Content = body },
+            CloseButtonText = Loc.Close, IsPrimaryButtonEnabled = false,
+        };
+        body.Children.Add(new TextBlock { Text = Loc.CopyWorkspaceIntro(source.Name), TextWrapping = TextWrapping.Wrap });
+        if (options.Length == 0)
+        {
+            body.Children.Add(new TextBlock { Text = Loc.CopyWorkspaceEmpty, TextWrapping = TextWrapping.Wrap });
+        }
+        else
+        {
+            var picker = new ComboBox
+            {
+                ItemsSource = options, DisplayMemberPath = nameof(CodexLaunchProfileItemViewModel.DestinationLabel),
+                HorizontalAlignment = HorizontalAlignment.Stretch, SelectedIndex = -1,
+            };
+            body.Children.Add(picker);
+            body.Children.Add(new TextBlock { Text = Loc.CopyWorkspaceNotice, TextWrapping = TextWrapping.Wrap });
+            var progress = new ProgressBar { Visibility = Visibility.Collapsed };
+            body.Children.Add(progress);
+            picker.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = picker.SelectedIndex >= 0;
+            dialog.PrimaryButtonText = Loc.CopyWorkspace;
+            dialog.PrimaryButtonClick += async (_, args) =>
+            {
+                if (picker.SelectedItem is not CodexLaunchProfileItemViewModel destination) return;
+                var deferral = args.GetDeferral();
+                try
+                {
+                    picker.IsEnabled = dialog.IsPrimaryButtonEnabled = false;
+                    progress.Visibility = Visibility.Visible;
+                    progress.IsIndeterminate = true;
+                    await profiles.CopyWorkspaceAsync(source, destination);
+                }
+                finally { deferral.Complete(); }
+            };
+        }
+        await dialog.ShowAsync();
+    }
+
     private void OnEditLaunchProfileClick(object sender, RoutedEventArgs e)
     {
         if (LaunchProfileItemOf(sender) is { } item)

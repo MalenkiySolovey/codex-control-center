@@ -10,6 +10,11 @@ public sealed class CodexLaunchProfileItemViewModel
 
     public CodexLaunchSession? RunningSession { get; }
     public bool IsRunning => RunningSession is not null;
+    public bool CanCopyWorkspace => !IsRunning && Profile.RuntimeKind == CodexLaunchRuntimeKind.Desktop &&
+        !Profile.UseMainDesktop && !Profile.UseManagedWorkspace && !Profile.UseMultipleProviders &&
+        !Profile.ShareChatsWithMainCodex && string.IsNullOrWhiteSpace(Profile.Arguments);
+    public string CopyWorkspaceLabel => Strings.Current.CopyWorkspace;
+    public string DestinationLabel => $"{Name} · {TargetLabel}";
 
     public string Name => Profile.Name;
     public string TargetLabel { get; }

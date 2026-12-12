@@ -26,6 +26,11 @@ public interface ICodexLaunchService
         CodexLaunchProfile profile,
         CancellationToken cancellationToken = default);
 
+    bool CanReceiveWorkspaceCopy(CodexLaunchProfile source, CodexLaunchProfile destination) => false;
+
+    Task CopyWorkspaceAsync(CodexLaunchProfile source, CodexLaunchProfile destination,
+        CancellationToken cancellationToken = default) => Task.FromException(new NotSupportedException());
+
     MainCodexDesktopState ReadMainDesktopState() => MainCodexDesktopState.Unverified;
 
     /// <summary>Opens the main Codex Desktop in managed mode, or activates the verified owned session.</summary>
