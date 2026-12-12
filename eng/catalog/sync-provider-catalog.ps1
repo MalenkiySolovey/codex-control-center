@@ -62,6 +62,8 @@ function Test-TreeHasExpectedIdentity {
 $temporaryRoot = $null
 $temporaryEnvironmentRoot = $null
 $sourceRoot = $null
+$userTempRoot = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)) 'Temp'
+[System.IO.Directory]::CreateDirectory($userTempRoot) | Out-Null
 $explicitCheckout = -not [string]::IsNullOrWhiteSpace($CatalogCheckout)
 try {
     if ($explicitCheckout) {
@@ -80,7 +82,7 @@ try {
         }
 
         if ($null -eq $sourceRoot) {
-            $temporaryRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('cc-provider-catalog-' + [Guid]::NewGuid().ToString('N'))
+            $temporaryRoot = Join-Path $userTempRoot ('cc-provider-catalog-' + [Guid]::NewGuid().ToString('N'))
             $sourceRoot = Join-Path $temporaryRoot 'checkout'
             [System.IO.Directory]::CreateDirectory($temporaryRoot) | Out-Null
             & git clone --quiet --no-checkout $expectedRepository $sourceRoot
@@ -207,7 +209,7 @@ try {
     if ($LASTEXITCODE -ne 0 -or $pythonProbe.Count -lt 2 -or $pythonProbe[-1] -ne 'True') {
         throw "Python 3.12 or newer is required to validate the pinned catalog. $($pythonProbe -join ' ')"
     }
-    $temporaryEnvironmentRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('cc-provider-catalog-tools-' + [Guid]::NewGuid().ToString('N'))
+    $temporaryEnvironmentRoot = Join-Path $userTempRoot ('cc-provider-catalog-tools-' + [Guid]::NewGuid().ToString('N'))
     [System.IO.Directory]::CreateDirectory($temporaryEnvironmentRoot) | Out-Null
     $pythonVenv = Join-Path $temporaryEnvironmentRoot 'venv'
     $pythonVenvExecutable = Join-Path $pythonVenv 'Scripts\python.exe'
@@ -260,17 +262,17 @@ try {
 finally {
     if ($null -ne $temporaryRoot -and (Test-Path -LiteralPath $temporaryRoot)) {
         $resolvedTemp = [System.IO.Path]::GetFullPath($temporaryRoot)
-        $systemTemp = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath()).TrimEnd([System.IO.Path]::DirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
-        if (-not $resolvedTemp.StartsWith($systemTemp, [System.StringComparison]::OrdinalIgnoreCase)) {
-            throw 'Refusing to remove a provider catalog checkout outside the system temporary directory.'
+        $allowedTemp = [System.IO.Path]::GetFullPath($userTempRoot).TrimEnd([System.IO.Path]::DirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
+        if (-not $resolvedTemp.StartsWith($allowedTemp, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Refusing to remove a provider catalog checkout outside the user temporary directory.'
         }
         Remove-Item -LiteralPath $resolvedTemp -Recurse -Force
     }
     if ($null -ne $temporaryEnvironmentRoot -and (Test-Path -LiteralPath $temporaryEnvironmentRoot)) {
         $resolvedEnvironmentTemp = [System.IO.Path]::GetFullPath($temporaryEnvironmentRoot)
-        $systemTemp = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath()).TrimEnd([System.IO.Path]::DirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
-        if (-not $resolvedEnvironmentTemp.StartsWith($systemTemp, [System.StringComparison]::OrdinalIgnoreCase)) {
-            throw 'Refusing to remove a provider catalog validation environment outside the system temporary directory.'
+        $allowedTemp = [System.IO.Path]::GetFullPath($userTempRoot).TrimEnd([System.IO.Path]::DirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
+        if (-not $resolvedEnvironmentTemp.StartsWith($allowedTemp, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Refusing to remove a provider catalog validation environment outside the user temporary directory.'
         }
         Remove-Item -LiteralPath $resolvedEnvironmentTemp -Recurse -Force
     }
