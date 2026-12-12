@@ -88,6 +88,18 @@ public static class Program
         }
     }
 
+    internal static string? ResolveRedirectedMainDesktopRequest(string? commandLine, string? executable)
+    {
+        // AppInstance can include argv[0] in Launch.Arguments. Main(string[] args) omits it.
+        // Accept only this binary's absolute path, never discard an arbitrary leading token.
+        var args = CodexProcessLauncher.ParseProfileArguments(commandLine);
+        if (args.Count == 3 && !string.IsNullOrEmpty(executable) && Path.IsPathFullyQualified(executable) &&
+            string.Equals(args[0], executable, StringComparison.OrdinalIgnoreCase))
+            return ResolveMainDesktopRequest([args[1], args[2]]);
+
+        return ResolveMainDesktopRequest(args);
+    }
+
     internal static bool ConsumeMainDesktopRequest() => Interlocked.Exchange(ref _mainDesktopRequested, 0) != 0;
 
     public static string ResolveSingleInstanceKey(string? configuredAppHome, string defaultAppHome)
@@ -265,15 +277,16 @@ public static class Program
     {
         try
         {
+            StartupTracer.Instance.RecordDiagnosticEvent("RedirectReceived", args.Kind.ToString());
             if (args.Kind == ExtendedActivationKind.Launch && args.Data is ILaunchActivatedEventArgs launch)
             {
-                var arguments = CodexProcessLauncher.ParseProfileArguments(launch.Arguments);
-                if (ResolveMainDesktopRequest(arguments) is { } requestedHome)
+                if (ResolveRedirectedMainDesktopRequest(launch.Arguments, Environment.ProcessPath) is { } requestedHome)
                 {
                     var actualHome = Environment.GetEnvironmentVariable("CODEXSWITCHBOARD_HOME") ?? AppPaths.DefaultRoot;
                     if (string.Equals(requestedHome, Path.TrimEndingDirectorySeparator(Path.GetFullPath(actualHome)),
                         StringComparison.OrdinalIgnoreCase))
                     {
+                        StartupTracer.Instance.RecordDiagnosticEvent("MainShortcutMatched");
                         Interlocked.Exchange(ref _mainDesktopRequested, 1);
                         App.MainWindowInstance?.DispatcherQueue.TryEnqueue(async () =>
                         {

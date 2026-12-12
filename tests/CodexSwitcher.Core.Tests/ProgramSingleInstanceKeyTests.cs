@@ -30,6 +30,27 @@ public sealed class ProgramSingleInstanceKeyTests
     }
 
     [Fact]
+    public void RedirectedMainDesktopRequest_AllowsOnlyOurOptionalExecutablePrefix()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "Control Center test");
+        var app = Path.Combine(folder, "CodexSwitchboard.exe");
+        var store = Path.Combine(folder, "settings here");
+        var command = $"--open-main-codex \"{store}\"";
+        string? Parse(string text) => Program.ResolveRedirectedMainDesktopRequest(text, app);
+
+        Assert.Equal(store, Parse(command));
+        Assert.Equal(store, Parse($"\"{app}\" {command}"));
+        Assert.Equal(store, Parse($"\"{app.ToUpperInvariant()}\" {command}"));
+        Assert.Null(Parse($"\"{app}.other\" {command}"));
+        Assert.Null(Parse($"CodexSwitchboard.exe {command}"));
+        Assert.Null(Parse($"--extra {command}"));
+        Assert.Null(Parse($"\"{app}\" {command} --extra"));
+        Assert.Null(Parse($"\"{app}\" --open-main-codex relative"));
+        Assert.Null(Program.ResolveRedirectedMainDesktopRequest($"\"{app}\" {command}", null));
+        Assert.Null(Program.ResolveMainDesktopRequest([app, "--open-main-codex", store]));
+    }
+
+    [Fact]
     public void ResolveMainDesktopRequest_RequiresOnlyTheVerbAndAnAbsoluteSettingsDirectory()
     {
         var appHome = Path.Combine(Path.GetTempPath(), "Stage 7 acceptance");
