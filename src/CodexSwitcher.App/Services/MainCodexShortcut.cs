@@ -201,27 +201,15 @@ internal sealed class MainCodexShortcut(string desktop, string settingsRoot, str
 
     private string ResolveIconLocation()
     {
-        // The official EXE lives in WindowsApps under a versioned path. Keep a local copy of its
-        // icon instead of leaving links to a path the Store may remove after an upgrade.
+        // Preserve the Store's full ICO, including its alpha and large frames. Cache it
+        // by content so neither a Store update nor the Shell's icon cache invalidates old links.
         var fallback = $"{executable},0";
         try
         {
             if (new CodexDesktopDiscovery().Discover() is not { IsAvailable: true, Installation: { } installed })
                 return fallback;
-            var largeIcons = new nint[1];
-            _ = ExtractIconExW(installed.ExecutablePath, 0, largeIcons, null, 1);
-            if (largeIcons[0] == 0) return fallback;
-            byte[] content;
-            try
-            {
-                using var icon = System.Drawing.Icon.FromHandle(largeIcons[0]);
-                using var buffer = new MemoryStream();
-                icon.Save(buffer);
-                content = buffer.ToArray();
-            }
-            finally { _ = DestroyIcon(largeIcons[0]); }
-
-            return $"{StoreIcon(settingsRoot, content)},0";
+            var resource = Path.Combine(Path.GetDirectoryName(installed.ExecutablePath)!, "resources", "icon-chatgpt.ico");
+            return $"{StoreInstalledCodexIcon(settingsRoot, resource)},0";
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or
             ArgumentException or ExternalException or NotSupportedException)
@@ -229,6 +217,34 @@ internal sealed class MainCodexShortcut(string desktop, string settingsRoot, str
             // An unavailable cosmetic resource cannot prevent a shortcut update.
             return fallback;
         }
+    }
+
+    internal static string StoreInstalledCodexIcon(string settingsRoot, string resource)
+    {
+        CodexProfileFiles.ValidateLocalPath(resource);
+        using var stream = File.Open(resource, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (stream.Length is < 38 or > 1048576)
+            throw new InvalidDataException("The Store Codex icon is not a supported multi-resolution resource.");
+        var content = new byte[checked((int)stream.Length)];
+        stream.ReadExactly(content);
+        var count = BinaryPrimitives.ReadUInt16LittleEndian(content.AsSpan(4));
+        var directorySize = 6 + 16 * count;
+        if (count < 2 || directorySize > content.Length)
+            throw new InvalidDataException("The Store Codex icon has no valid multi-resolution directory.");
+
+        var widths = new HashSet<byte>();
+        for (var index = 6; index < directorySize; index += 16)
+        {
+            var frame = content.AsSpan(index, 16);
+            var length = BinaryPrimitives.ReadUInt32LittleEndian(frame[8..]);
+            var offset = BinaryPrimitives.ReadUInt32LittleEndian(frame[12..]);
+            if (length == 0 || offset < directorySize || (ulong)offset + length > (ulong)content.Length)
+                throw new InvalidDataException("The Store Codex icon contains an invalid frame.");
+            widths.Add(frame[0]);
+        }
+        if (widths.Count < 2)
+            throw new InvalidDataException("The Store Codex icon has no alternate sizes.");
+        return StoreIcon(settingsRoot, content);
     }
 
     internal static string StoreIcon(string settingsRoot, byte[] content)
@@ -256,13 +272,6 @@ internal sealed class MainCodexShortcut(string desktop, string settingsRoot, str
             throw new IOException("The existing icon resource could not be verified.");
         return iconPath;
     }
-
-    [DllImport("shell32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
-    private static extern uint ExtractIconExW(string file, int index, [Out] nint[] largeIcons, nint[]? smallIcons, uint count);
-
-    [DllImport("user32.dll", ExactSpelling = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool DestroyIcon(nint icon);
 
     // Same per-user Shell Link mechanism used by CCC's Startup shortcut.
     private static void WriteShellLink(string path, string target, string arguments, string iconLocation)

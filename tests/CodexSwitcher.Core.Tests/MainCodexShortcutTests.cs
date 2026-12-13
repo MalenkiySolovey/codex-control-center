@@ -113,6 +113,26 @@ public sealed class MainCodexShortcutTests
         Assert.Equal("changed", File.ReadAllText(path));
     }
 
+    [Fact]
+    public void InstalledCodexIconKeepsTheFullMultiResolutionResource()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var temp = new TempDir();
+        // Two distinct directory entries that reference the same dummy frame. Copying must
+        // preserve the source bytes, regardless of what the current display DPI selects.
+        byte[] resource = [0, 0, 1, 0, 2, 0,
+            16, 16, 0, 0, 1, 0, 32, 0, 1, 0, 0, 0, 38, 0, 0, 0,
+            32, 32, 0, 0, 1, 0, 32, 0, 1, 0, 0, 0, 38, 0, 0, 0, 1];
+        var source = temp.Combine("installed.ico");
+        File.WriteAllBytes(source, resource);
+        var output = MainCodexShortcut.StoreInstalledCodexIcon(temp.Combine("settings"), source);
+        Assert.Equal(resource, File.ReadAllBytes(output));
+        resource[34] = 200;
+        File.WriteAllBytes(source, resource);
+        Assert.Throws<InvalidDataException>(() => MainCodexShortcut.StoreInstalledCodexIcon(temp.Combine("settings"), source));
+        Assert.Equal(38, File.ReadAllBytes(output)[34]);
+    }
+
     private static string MakeExecutable(TempDir temp, string directory)
     {
         var path = Path.Combine(Directory.CreateDirectory(temp.Combine(directory)).FullName, "CodexSwitchboard.exe");
