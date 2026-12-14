@@ -604,7 +604,11 @@ public sealed class Strings
     public string ProfileConfigValidated(string revision) => R($"Проверенная ревизия конфигурации: {revision}.", $"Validated configuration revision: {revision}.");
     public string ModelReasoningUltraWireEffort => R("Усилие API для нативного Ultra", "API effort used by native Ultra");
     public string ProfileConfigStarted(string revision) => R($"Активная ревизия конфигурации {revision}.", $"Active configuration revision {revision}.");
-    public string ModelReasoningEdit => R("Усилия", "Reasoning");
+    public string ModelReasoningEdit => R("Возможности", "Capabilities");
+    public string ModelImageCapability => R("Входные изображения", "Image input");
+    public string ModelImageAuto => R("Авто", "Automatic");
+    public string ModelImageSupported => R("Поддерживаются", "Supported");
+    public string ModelImageUnsupported => R("Не поддерживаются", "Not supported");
     public string ModelReasoningSupported => R("Поддерживаемые значения через запятую", "Supported values separated by commas");
     public string ModelReasoningDefault => R("Усилие по умолчанию", "Default reasoning effort");
     public string ModelReasoningApply => R("Сохранить для модели", "Save for this model");

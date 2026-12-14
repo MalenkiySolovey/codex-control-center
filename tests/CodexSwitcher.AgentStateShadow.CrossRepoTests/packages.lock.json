@@ -117,18 +117,18 @@
         "type": "Project",
         "dependencies": {
           "ChatGpt.Accounts": "[0.1.0-preview.3, )",
-          "Codex.RuntimeKit": "[0.1.0-stage7.main6, )",
+          "Codex.RuntimeKit": "[0.1.0-stage7.rev7usertest4, )",
           "Credential.VaultKit": "[0.1.0-preview.1, )",
-          "Llm.ProviderKit": "[0.1.0-preview.9, )"
+          "Llm.ProviderKit": "[0.1.0-stage7.modelmetadata1, )"
         }
       },
       "codexswitcher.infra": {
         "type": "Project",
         "dependencies": {
-          "Codex.RuntimeKit": "[0.1.0-stage7.main6, )",
+          "Codex.RuntimeKit": "[0.1.0-stage7.rev7usertest4, )",
           "CodexSwitcher.Core": "[1.0.0, )",
           "Credential.VaultKit": "[0.1.0-preview.1, )",
-          "Llm.ProviderKit": "[0.1.0-preview.9, )"
+          "Llm.ProviderKit": "[0.1.0-stage7.modelmetadata1, )"
         }
       },
       "ChatGpt.Accounts": {
@@ -139,9 +139,9 @@
       },
       "Codex.RuntimeKit": {
         "type": "CentralTransitive",
-        "requested": "[0.1.0-stage7.main6, )",
-        "resolved": "0.1.0-stage7.main6",
-        "contentHash": "2MJgipJUyAZPgFcOE1HTtSTvEFqLYEzGqaY8E90ZiwMk5g9WEmRi6kQcB8OnuTqoqV5L1Nr3Dg4oI/WAoJMGpA==",
+        "requested": "[0.1.0-stage7.rev7usertest4, )",
+        "resolved": "0.1.0-stage7.rev7usertest4",
+        "contentHash": "qHuCs5a+YaU+ozHlxxcsr/iDNBtJvyRAe28JlQefSEBKqR5lirP7NqawFctOnAm1BMkTX97JUIdytG4OMNNTGQ==",
         "dependencies": {
           "Esprima": "3.0.6",
           "Tomlyn": "2.10.1"
@@ -159,9 +159,9 @@
       },
       "Llm.ProviderKit": {
         "type": "CentralTransitive",
-        "requested": "[0.1.0-preview.9, )",
-        "resolved": "0.1.0-preview.9",
-        "contentHash": "KY0RvcgZzABXlnWuoEHQJ8A75lu0banToDJp7UU4lyF/hKhW767uD2Vzb9Po9BoxIC2g0MD4n3lNgfX6bYE73Q=="
+        "requested": "[0.1.0-stage7.modelmetadata1, )",
+        "resolved": "0.1.0-stage7.modelmetadata1",
+        "contentHash": "8BGhx6YvDkvAMwX4fvmOIAxY/P5RBAjKqeiaMUEUNSAreD+mE/8jmQMyQaDT7f769kS4ilfma9hrWDlodx+mEQ=="
       }
     }
   }

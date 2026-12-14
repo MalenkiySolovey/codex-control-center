@@ -1011,6 +1011,8 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
                 ContextWindow = entry.ContextWindow,
                 ContextEvidence = entry.ContextEvidence,
                 Capabilities = entry.Capabilities,
+                ObservedVision = entry.ObservedVision,
+                UserVision = entry.UserVision,
                 ObservedReasoning = entry.ObservedReasoning,
                 UserReasoning = entry.UserReasoning,
                 NativeUltraReasoning = entry.NativeUltraReasoning,

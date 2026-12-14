@@ -871,6 +871,10 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
         var inventoryRows = new Dictionary<string, (ListViewItem Item, CheckBox EnabledCheck, TextBlock NameText, TextBlock DetailsText, Button DefaultButton)>(StringComparer.Ordinal);
         ApiProviderAdvancedSettingsControlGroup? advancedSettings = null;
         var reasoningTitle = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var imageCapability = new ComboBox { Header = _loc.ModelImageCapability };
+        imageCapability.Items.Add(_loc.ModelImageAuto);
+        imageCapability.Items.Add(_loc.ModelImageSupported);
+        imageCapability.Items.Add(_loc.ModelImageUnsupported);
         var effortList = new TextBox { Header = _loc.ModelReasoningSupported, MaxLength = 512 };
         var effortDefault = new TextBox { Header = _loc.ModelReasoningDefault, MaxLength = 48 };
         var ultraWireEffort = new TextBox { Header = _loc.ModelReasoningUltraWireEffort, MaxLength = 48 };
@@ -882,18 +886,30 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
         effortActions.Children.Add(resetEfforts);
         var reasoningEditor = new StackPanel { Spacing = 6, Visibility = Visibility.Collapsed };
         reasoningEditor.Children.Add(reasoningTitle);
+        reasoningEditor.Children.Add(imageCapability);
         reasoningEditor.Children.Add(effortList);
         reasoningEditor.Children.Add(effortDefault);
         reasoningEditor.Children.Add(ultraWireEffort);
         reasoningEditor.Children.Add(effortNotice);
         reasoningEditor.Children.Add(effortActions);
         string? reasoningEditorSlug = null;
+        var applyingImageSelection = false;
+        imageCapability.SelectionChanged += (_, _) =>
+        {
+            if (applyingImageSelection || imageCapability.SelectedIndex < 0) return;
+            var entry = workingInventory.Models.FirstOrDefault(model => model.Slug == reasoningEditorSlug);
+            if (entry is null) return;
+            entry.UserVision = imageCapability.SelectedIndex switch { 1 => true, 2 => false, _ => null };
+        };
 
         void EditReasoning(string slug)
         {
             var entry = workingInventory.Models.FirstOrDefault(model => model.Slug == slug);
             if (entry is null) return;
             reasoningEditorSlug = slug;
+            applyingImageSelection = true;
+            imageCapability.SelectedIndex = entry.UserVision switch { true => 1, false => 2, _ => 0 };
+            applyingImageSelection = false;
             var choice = entry.UserReasoning ?? entry.ObservedReasoning;
             reasoningTitle.Text = entry.DisplayName ?? slug;
             effortList.Text = choice is null ? string.Empty : string.Join(", ", choice.SupportedEfforts);
@@ -2029,6 +2045,8 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
                 model.ContextWindow != matching.ContextWindow ||
                 !string.Equals(model.ContextEvidence, matching.ContextEvidence, StringComparison.Ordinal) ||
                 model.Capabilities != matching.Capabilities ||
+                model.ObservedVision != matching.ObservedVision ||
+                model.UserVision != matching.UserVision ||
                 model.NativeUltraReasoning != matching.NativeUltraReasoning ||
                 !ReasoningEquivalent(model.ObservedReasoning, matching.ObservedReasoning) ||
                 !ReasoningEquivalent(model.UserReasoning, matching.UserReasoning) ||
@@ -2087,6 +2105,7 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
                     // response while the dialog was open. Keep the user's
                     // explicit enablement and retain the mixed provenance.
                     latestModel.Enabled = localModel.Enabled;
+                    latestModel.UserVision = localModel.UserVision;
                     if ((localModel.DiscoverySource is ModelDiscoverySource.Manual or ModelDiscoverySource.Mixed) &&
                         latestModel.DiscoverySource != ModelDiscoverySource.Manual)
                     {
@@ -2118,6 +2137,10 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
             if (!ReasoningEquivalent(localModel.UserReasoning, baselineModel.UserReasoning))
             {
                 latestModel.UserReasoning = localModel.UserReasoning;
+            }
+            if (localModel.UserVision != baselineModel.UserVision)
+            {
+                latestModel.UserVision = localModel.UserVision;
             }
             if (localModel.NativeUltraReasoning != baselineModel.NativeUltraReasoning)
             {
@@ -2161,6 +2184,8 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
         ContextWindow = entry.ContextWindow,
         ContextEvidence = entry.ContextEvidence,
         Capabilities = entry.Capabilities,
+        ObservedVision = entry.ObservedVision,
+        UserVision = entry.UserVision,
         ObservedReasoning = entry.ObservedReasoning,
         UserReasoning = entry.UserReasoning,
         NativeUltraReasoning = entry.NativeUltraReasoning,

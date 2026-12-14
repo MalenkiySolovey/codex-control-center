@@ -12,10 +12,10 @@
     {
       "name": "llm-provider-kit",
       "repository": "https://github.com/MalenkiySolovey/llm-provider-kit.git",
-      "commit": "87a8bfe288fa4686fa666c10406534cb25dacfab",
+      "commit": "21f2d371090a5e866ffdeb902349d3f9ee2c84f6",
       "project": "src/Llm.ProviderKit/Llm.ProviderKit.csproj",
       "packageId": "Llm.ProviderKit",
-      "version": "0.1.0-preview.9"
+      "version": "0.1.0-stage7.modelmetadata1"
     },
     {
       "name": "codex-runtime-kit",

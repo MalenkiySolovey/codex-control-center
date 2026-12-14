@@ -22,7 +22,8 @@ public sealed class EffectiveModelDescriptorResolver : IEffectiveModelDescriptor
         ProviderDescriptor? catalogDescriptor = null,
         EffectiveToolPolicy? toolPolicy = null,
         bool isLegacyRuntime = false,
-        bool isSelectedModel = false)
+        bool isSelectedModel = false,
+        string? currentObservationScope = null)
     {
         ArgumentNullException.ThrowIfNull(modelItem);
         ArgumentNullException.ThrowIfNull(profile);
@@ -37,21 +38,24 @@ public sealed class EffectiveModelDescriptorResolver : IEffectiveModelDescriptor
             endpoint.Scheme == Uri.UriSchemeHttps && endpoint.IdnHost == "api.openai.com"
             ? _metadataResolver.ResolveLimitFact(slug).DocumentedMaxContext
             : null;
-        var observedWindow = string.IsNullOrWhiteSpace(modelItem.ContextEvidence) ? null : modelItem.ContextWindow;
+        var currentObservation = currentObservationScope is null ||
+            string.Equals(profile.ModelInventory?.ObservationScope, currentObservationScope, StringComparison.Ordinal);
+        var observedWindow = !currentObservation || string.IsNullOrWhiteSpace(modelItem.ContextEvidence)
+            ? null : modelItem.ContextWindow;
         var knownWindow = observedWindow ?? documentedWindow;
         // Native connection defaults are owned by config.toml. Only a model's
         // explicit inventory override belongs in the generated models.json.
         var modelOverrides = ApiProviderLegacyModelDefaults.IsInventoryProjection(profile, modelItem)
             ? null : modelItem.UserOverrides;
         var requestedWindow = modelOverrides?.ContextWindowTokens
-            ?? modelItem.ContextWindow ?? knownWindow;
+            ?? (string.IsNullOrWhiteSpace(modelItem.ContextEvidence) ? modelItem.ContextWindow : null) ?? knownWindow;
         var targetWindow = requestedWindow is { } requested && knownWindow is { } limit
             ? Math.Min(requested, limit)
             : requestedWindow;
 
         var userEffort = modelOverrides?.ReasoningEffort ?? CodexReasoningEffort.Default;
         var explicitEffort = userEffort.ToNativeName();
-        var observation = modelItem.ObservedReasoning;
+        var observation = currentObservation ? modelItem.ObservedReasoning : null;
         var choice = modelItem.UserReasoning;
         var supported = choice?.SupportedEfforts ?? observation?.SupportedEfforts
             ?? (explicitEffort is null ? [] : new[] { explicitEffort });
@@ -69,12 +73,18 @@ public sealed class EffectiveModelDescriptorResolver : IEffectiveModelDescriptor
 
         var verbosity = modelOverrides?.Verbosity ?? CodexVerbosity.Default;
         var policy = toolPolicy ?? EffectiveToolPolicy.Resolve(profile);
+        var imageSupport = modelItem.UserVision ?? (currentObservation ? modelItem.ObservedVision?.Supported : null) ?? (modelItem.Capabilities?.Vision.State switch
+        {
+            CapabilityEvidenceState.Documented or CapabilityEvidenceState.ProbePassed => true,
+            _ => (bool?)null,
+        });
         return new EffectiveModelDescriptor(
             slug, displayName, targetWindow, knownWindow, userEffort, verbosity,
             policy.AllowCustomFreeformApplyPatch, policy.AllowToolSearch, policy.AllowHostedWebSearch,
-            modelItem.Capabilities?.Vision.State is CapabilityEvidenceState.Documented or CapabilityEvidenceState.ProbePassed,
+            imageSupport == true,
             SupportsStreaming: true, Priority: isSelectedModel ? 10 : 1)
         {
+            KnownImageSupport = imageSupport,
             SupportedReasoningEfforts = supported,
             DefaultReasoningEffort = choice is null ? explicitEffort ?? observation?.DefaultEffort : choice.DefaultEffort,
             ReasoningMetadataSource = choice is not null ? "user-override" :

@@ -25,6 +25,7 @@ public sealed record EffectiveModelDescriptor(
     int Priority = 1)
 {
     public string ReasoningMetadataSource { get; init; } = "unknown";
+    public bool? KnownImageSupport { get; init; }
     public IReadOnlyList<string>? SupportedReasoningEfforts { get; init; }
     public string? DefaultReasoningEffort { get; init; }
     public CodexUltraReasoning? NativeUltraReasoning { get; init; }
@@ -44,7 +45,8 @@ public interface IEffectiveModelDescriptorResolver
         ProviderDescriptor? catalogDescriptor = null,
         EffectiveToolPolicy? toolPolicy = null,
         bool isLegacyRuntime = false,
-        bool isSelectedModel = false);
+        bool isSelectedModel = false,
+        string? currentObservationScope = null);
 
     Dictionary<string, object?> BuildCatalogEntry(
         EffectiveModelDescriptor descriptor,

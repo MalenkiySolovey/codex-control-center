@@ -117,8 +117,8 @@ public sealed class DeclarativeProviderInspectorTests
             ResponseFactory = request => new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(request.RequestUri!.Host == "api.one.test"
-                    ? """{"data":[{"id":"same:exact-slug","window":42000,"efforts":["low","medium"],"suggested":"medium"}]}"""
-                    : """{"data":[{"id":"same:exact-slug","window":96000,"efforts":["high"],"suggested":"high"}]}""",
+                    ? """{"data":[{"id":"same:exact-slug","window":42000,"efforts":["low","medium"],"suggested":"medium","input":["text","image"]}]}"""
+                    : """{"data":[{"id":"same:exact-slug","window":96000,"efforts":["high"],"suggested":"high","input":["text"]}]}""",
                     Encoding.UTF8, "application/json"),
             },
         };
@@ -138,6 +138,7 @@ public sealed class DeclarativeProviderInspectorTests
                     ContextWindowPointer = "/window",
                     ReasoningEffortsPointer = "/efforts",
                     DefaultReasoningEffortPointer = "/suggested",
+                    InputModalitiesPointer = "/input",
                 },
             };
             descriptor = JsonSerializer.Deserialize<ProviderDescriptor>(JsonSerializer.SerializeToUtf8Bytes(descriptor))!;
@@ -146,13 +147,47 @@ public sealed class DeclarativeProviderInspectorTests
             var snapshot = await inspector.DiscoverModelsAsync(descriptor, profile.BaseUrl, "synthetic-key");
             Assert.Equal(slug, Assert.Single(snapshot.Models));
             profile.ModelInventory = new();
-            profile.ModelInventory.ApplyModelObservation(snapshot with { ModelObservationScope = profile.Id.ToString() });
+            var scope = profile.GetModelObservationScope("synthetic-revision");
+            profile.ModelInventory.ApplyModelObservation(snapshot with { ModelObservationScope = scope });
+            var partial = snapshot with
+            {
+                ModelObservationScope = scope,
+                ModelListComplete = false,
+                ModelMetadata = new Dictionary<string, Llm.ProviderKit.Models.ProviderModelMetadata>(),
+            };
+            profile.ModelInventory.ApplyModelObservation(partial);
+            profile.ModelInventory = JsonSerializer.Deserialize<CodexSwitcher.Core.Providers.Models.ApiProviderModelInventory>(
+                JsonSerializer.Serialize(profile.ModelInventory))!;
             var model = Assert.Single(profile.ModelInventory.Models);
-            var effective = new CodexSwitcher.Core.Providers.Services.EffectiveModelDescriptorResolver().ResolveDescriptor(model, profile);
+            var resolver = new CodexSwitcher.Core.Providers.Services.EffectiveModelDescriptorResolver();
+            var effective = resolver.ResolveDescriptor(model, profile, currentObservationScope: scope);
             Assert.Equal(slug, effective.Slug);
             Assert.Equal(limit, effective.ContextWindow);
             Assert.Equal(efforts, effective.SupportedReasoningEfforts);
             Assert.Equal(suggested, effective.DefaultReasoningEffort);
+            var images = host == "api.one.test";
+            Assert.Equal(images, effective.KnownImageSupport);
+            var inputModalities = Assert.IsType<string[]>(resolver.BuildCatalogEntry(effective)["input_modalities"]);
+            Assert.Equal(images ? "text,image" : "text", string.Join(',', inputModalities));
+            model.UserVision = !images;
+            profile.ModelInventory.ApplyModelObservation(partial);
+            Assert.Equal(!images, resolver.ResolveDescriptor(model, profile, currentObservationScope: scope).KnownImageSupport);
+            model.UserVision = null;
+            Assert.Equal(images, resolver.ResolveDescriptor(model, profile, currentObservationScope: scope).KnownImageSupport);
+
+            var changedScope = profile.GetModelObservationScope("changed-credential-revision");
+            var stale = resolver.ResolveDescriptor(model, profile, currentObservationScope: changedScope);
+            Assert.Null(stale.KnownImageSupport);
+            Assert.Null(stale.ContextWindow);
+            Assert.Null(stale.DefaultReasoningEffort);
+            profile.ModelInventory.ApplyModelObservation(partial with
+            {
+                ModelObservationScope = changedScope,
+            });
+            var reset = resolver.ResolveDescriptor(model, profile);
+            Assert.Null(reset.KnownImageSupport);
+            Assert.Null(reset.DefaultReasoningEffort);
+            Assert.Empty(reset.SupportedReasoningEfforts!);
         }
         Assert.Equal(2, mock.RequestHistory.Count);
     }

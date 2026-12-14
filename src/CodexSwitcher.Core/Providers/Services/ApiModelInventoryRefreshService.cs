@@ -785,6 +785,8 @@ public sealed class ApiModelInventoryRefreshService : IApiModelInventoryRefreshS
             ContextWindow = source.ContextWindow,
             ContextEvidence = source.ContextEvidence,
             Capabilities = source.Capabilities,
+            ObservedVision = source.ObservedVision,
+            UserVision = source.UserVision,
             ObservedReasoning = source.ObservedReasoning,
             UserReasoning = source.UserReasoning,
             NativeUltraReasoning = source.NativeUltraReasoning,

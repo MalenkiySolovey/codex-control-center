@@ -110,6 +110,8 @@ public sealed class ApiProviderModelItem
     public long? ContextWindow { get; set; }
     public string? ContextEvidence { get; set; }
     public ModelCapabilities? Capabilities { get; set; }
+    public Llm.ProviderKit.Models.ModelCapabilityEvidence? ObservedVision { get; set; }
+    public bool? UserVision { get; set; }
     public CodexModelOverrides? UserOverrides { get; set; }
     public Llm.ProviderKit.Models.ModelReasoningCapabilities? ObservedReasoning { get; set; }
     public Llm.ProviderKit.Models.ModelReasoningCapabilities? UserReasoning { get; set; }
@@ -145,6 +147,7 @@ public sealed class ApiProviderModelInventory
             foreach (var model in Models)
             {
                 model.ObservedReasoning = null;
+                model.ObservedVision = null;
                 if (model.ContextEvidence is not null)
                 {
                     model.ContextWindow = null;
@@ -161,6 +164,11 @@ public sealed class ApiProviderModelInventory
         {
             if (!snapshot.ModelMetadata.TryGetValue(model.Slug, out var observed)) continue;
             model.ObservedReasoning = observed.Reasoning ?? model.ObservedReasoning;
+            if (observed.Capabilities.TryGetValue(Llm.ProviderKit.Models.ProviderModelMetadata.VisionCapability, out var vision) &&
+                vision.Supported.HasValue)
+            {
+                model.ObservedVision = vision;
+            }
             if (observed.ContextWindow is { } window)
             {
                 model.ContextWindow = window;
@@ -360,6 +368,8 @@ public sealed class ApiProviderModelInventory
               .Append(m.UserOverrides?.ReasoningEffort.ToString() ?? string.Empty).Append('|')
               .Append(m.UserOverrides?.Verbosity.ToString() ?? string.Empty).Append('|')
               .Append(m.Capabilities?.Vision.State.ToString() ?? string.Empty).Append('|')
+              .Append(m.ObservedVision?.State).Append('|')
+              .Append(m.UserVision).Append('|')
               .Append(m.ObservedReasoning?.DefaultEffort).Append('|')
               .AppendJoin(',', m.ObservedReasoning?.SupportedEfforts ?? []).Append('|')
               .Append(m.UserReasoning?.DefaultEffort).Append('|')

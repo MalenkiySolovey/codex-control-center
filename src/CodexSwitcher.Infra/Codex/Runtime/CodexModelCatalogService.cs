@@ -248,6 +248,9 @@ public sealed class CodexModelCatalogService : ICodexModelCatalogService
 
             var effectiveToolPolicy = toolPolicy ?? EffectiveToolPolicy.Resolve(profile);
             var entries = new List<Dictionary<string, object?>>();
+            var credentialOwner = profile.EndpointId ?? profile.Id;
+            var credentialRevision = _secrets?.GetApiKeyRevision(credentialOwner);
+            var observationScope = profile.GetModelObservationScope(credentialRevision);
 
             foreach (var m in profile.ModelInventory.Models.OrderBy(item => item.Slug, StringComparer.Ordinal))
             {
@@ -258,15 +261,14 @@ public sealed class CodexModelCatalogService : ICodexModelCatalogService
                     catalogDescriptor: null,
                     toolPolicy: effectiveToolPolicy,
                     isLegacyRuntime: isLegacy,
-                    isSelectedModel: isSelected);
+                    isSelectedModel: isSelected,
+                    currentObservationScope: observationScope);
 
                 entries.Add(_descriptorResolver.BuildCatalogEntry(descriptor with { CatalogFormat = format }, isLegacyRuntime: isLegacy));
             }
 
             var catalogJson = CodexModelCatalog.Serialize(entries, format);
             var fullContentHash = ComputeCatalogFullHash(catalogJson);
-            var credentialOwner = profile.EndpointId ?? profile.Id;
-            var credentialRevision = _secrets?.GetApiKeyRevision(credentialOwner);
             var authorizationScope = ComputeCatalogFullHash(JsonSerializer.Serialize(new
             {
                 credentialOwner,

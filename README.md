@@ -139,6 +139,8 @@ Codex Control Center follows a clean layered architecture with clear separation 
 
 Codex.RuntimeKit owns Codex discovery, configuration, process lifecycle, app-server stdio, and Desktop usage rendering. Credential.VaultKit owns local encrypted storage, TOTP, and the Windows credential broker. ChatGpt.Accounts interprets account identity and subscription data. Llm.ProviderKit supplies provider observations. Control Center selects profiles, binds their credential revisions to launches, and formats data for its UI. Exact source commits and package versions are pinned in `eng/packages/external-kits.json`. [Codex RuntimeKit](https://github.com/MalenkiySolovey/codex-runtime-kit)
 
+**Native Codex First.** Control Center manages connections and verified third-party model metadata. RuntimeKit provides the minimum integration needed for routing, credential and worker isolation, ownership, and version compatibility. The installed Codex owns normal preferences, the composer, pickers, attachments, context, tools, and updates. Managed launches must not create a second user settings system or modify the installed Store package. Ordinary preferences are logically shared across routes; authentication and provider configuration are not. Unverified Store builds must not inherit a managed compatibility recipe.
+
 ---
 
 ## Storage & File Layout
