@@ -3,6 +3,8 @@ using System.Text;
 using System.Text.Json;
 using CodexSwitcher.Core.Providers.Catalog;
 using CodexSwitcher.Core.Providers.Contracts;
+using CodexSwitcher.Core.Providers.Models;
+using CodexSwitcher.Core.Providers.Services;
 using CodexSwitcher.Infra.Providers.Inspection;
 using Llm.ProviderKit.Inspection;
 using Xunit;
@@ -190,6 +192,54 @@ public sealed class DeclarativeProviderInspectorTests
             Assert.Empty(reset.SupportedReasoningEfforts!);
         }
         Assert.Equal(2, mock.RequestHistory.Count);
+    }
+
+    [Theory]
+    [InlineData("""{"id":"fixture","efforts":["low","high","max"]}""", false, "high")]
+    [InlineData("""{"id":"fixture","efforts":["low","max"],"suggested":"max"}""", false, "max")]
+    [InlineData("""{"id":"fixture","efforts":["low","high","max"],"suggested":"max"}""", false, "max")]
+    [InlineData("""{"id":"fixture","efforts":["low","max"]}""", false, null)]
+    [InlineData("""{"id":"fixture","efforts":["low","high","max"]}""", true, null)]
+    public async Task ModelRefresh_PreservesOnlyCompatibleScopedReasoningDefault(
+        string refreshedModel, bool changeScope, string? expectedDefault)
+    {
+        const string firstModel = """{"id":"fixture","efforts":["low","high"],"suggested":"high"}""";
+        var responseModel = firstModel;
+        using var mock = new MockHttpHandler
+        {
+            ResponseFactory = _ => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent($$"""{"data":[{{responseModel}}]}""", Encoding.UTF8, "application/json"),
+            },
+        };
+        using var client = new HttpClient(mock);
+        using var inspector = new DeclarativeProviderInspector(client);
+        var descriptor = CreateTestDescriptor();
+        descriptor.Capabilities.Models!.Response = new RecipeResponseMapping
+        {
+            ModelMetadata = new()
+            {
+                ReasoningEffortsPointer = "/efforts",
+                DefaultReasoningEffortPointer = "/suggested",
+            },
+        };
+        var profile = new ApiProviderProfile { BaseUrl = "https://api.provider.test/v1", ModelInventory = new() };
+        var originalScope = profile.GetModelObservationScope("fixture-revision");
+        var first = await inspector.DiscoverModelsAsync(descriptor, profile.BaseUrl, "synthetic-key");
+        profile.ModelInventory.ApplyModelObservation(first with { ModelObservationScope = originalScope });
+        Assert.Equal("high", Assert.Single(profile.ModelInventory.Models).ObservedReasoning!.DefaultEffort);
+
+        responseModel = refreshedModel;
+        var refreshed = await inspector.DiscoverModelsAsync(descriptor, profile.BaseUrl, "synthetic-key");
+        var currentScope = changeScope ? profile.GetModelObservationScope("other-fixture-revision") : originalScope;
+        profile.ModelInventory.ApplyModelObservation(refreshed with { ModelObservationScope = currentScope });
+        var model = Assert.Single(profile.ModelInventory.Models);
+        var resolver = new EffectiveModelDescriptorResolver();
+        var effective = resolver.ResolveDescriptor(model, profile, currentObservationScope: currentScope);
+        Assert.Equal(expectedDefault, effective.DefaultReasoningEffort);
+        Assert.Equal(refreshed.ModelMetadata[model.Slug].Reasoning!.SupportedEfforts, effective.SupportedReasoningEfforts);
+        var entry = resolver.BuildCatalogEntry(effective);
+        Assert.Equal(expectedDefault, entry.TryGetValue("default_reasoning_level", out var value) ? value : null);
     }
 
     [Fact]

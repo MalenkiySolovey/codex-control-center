@@ -142,7 +142,9 @@ public sealed class ApiProviderModelInventory
 
     public ModelInventoryMergeResult ApplyModelObservation(ApiProviderSnapshot snapshot)
     {
-        if (snapshot.ModelObservationScope is { } scope && !string.Equals(scope, ObservationScope, StringComparison.Ordinal))
+        var sameScope = snapshot.ModelObservationScope is { } observedScope &&
+            string.Equals(observedScope, ObservationScope, StringComparison.Ordinal);
+        if (!sameScope && snapshot.ModelObservationScope is { } scope)
         {
             foreach (var model in Models)
             {
@@ -163,7 +165,19 @@ public sealed class ApiProviderModelInventory
         foreach (var model in Models)
         {
             if (!snapshot.ModelMetadata.TryGetValue(model.Slug, out var observed)) continue;
-            model.ObservedReasoning = observed.Reasoning ?? model.ObservedReasoning;
+            if (observed.Reasoning is { } reasoning)
+            {
+                // The provider can refresh the list without supplying a new default.
+                // Carry forward a prior default only if the new list still permits it.
+                if (sameScope && reasoning.DefaultEffort is null &&
+                    model.ObservedReasoning is { DefaultEffort: { } previousDefault } previous &&
+                    string.Equals(previous.Evidence.Source, reasoning.Evidence.Source, StringComparison.Ordinal) &&
+                    reasoning.SupportedEfforts.Contains(previousDefault, StringComparer.Ordinal))
+                {
+                    reasoning = reasoning with { DefaultEffort = previousDefault };
+                }
+                model.ObservedReasoning = reasoning;
+            }
             if (observed.Capabilities.TryGetValue(Llm.ProviderKit.Models.ProviderModelMetadata.VisionCapability, out var vision) &&
                 vision.Supported.HasValue)
             {
