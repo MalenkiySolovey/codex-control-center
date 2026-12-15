@@ -529,8 +529,14 @@ public sealed partial class ApiProvidersViewModel : ObservableObject, IDisposabl
         if (result.ModelInventory is not null)
         {
             item.Profile.ModelInventory = result.ModelInventory;
+            // The inventory has already applied the discovery completeness contract.
+            // The compatibility list can be a single page, not a second observation.
+            if (result.DiscoveredModels is not null)
+            {
+                item.Profile.DiscoveredModels = result.DiscoveredModels.Distinct(StringComparer.Ordinal).ToList();
+            }
         }
-        if (result.DiscoveredModels != null)
+        else
         {
             ApplyDiscoveredModelsToInventory(item.Profile, result.DiscoveredModels, _clock.UtcNow);
         }

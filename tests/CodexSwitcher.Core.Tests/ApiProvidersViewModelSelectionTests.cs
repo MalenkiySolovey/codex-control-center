@@ -24,6 +24,7 @@ using CodexSwitcher.Infra.Providers.Secrets;
 using CodexSwitcher.Infra.Providers.Storage;
 using Llm.ProviderKit.Inspection;
 using Microsoft.UI.Xaml.Controls;
+using System.Text.Json;
 
 namespace CodexSwitcher.Core.Tests;
 
@@ -60,6 +61,59 @@ public sealed class ApiProvidersViewModelSelectionTests
         Assert.Equal("gpt-6-luna", saved.SelectedModel);
         Assert.Equal(config, fs.ReadAllText(paths.Codex.ConfigTomlPath));
         Assert.Equal(0, switchService.CallCount);
+    }
+
+    [Fact]
+    public async Task EditingProviderAfterPartialDiscoveryKeepsModelMissingFromPageVisible()
+    {
+        using var temp = new TempDir();
+        var fs = new PhysicalFileSystem();
+        var paths = new AppPaths(temp.Root, Path.Combine(temp.Root, ".codex"));
+        paths.EnsureDirectories();
+        var providerStore = new ApiProviderStore(fs, paths.ApiProvidersPath);
+        var profile = CreateProfile();
+        var scope = profile.GetModelObservationScope(null);
+        var evidence = new Llm.ProviderKit.Models.ModelCapabilityEvidence(
+            Llm.ProviderKit.Models.ModelCapabilityEvidenceState.Declared, "fixture", DateTimeOffset.UnixEpoch);
+        var retained = profile.ModelInventory!.Models.Single(model => model.Slug == "gpt-6-luna");
+        profile.ModelInventory.ObservationScope = scope;
+        retained.ObservedVision = evidence;
+        retained.ObservedReasoning = new(["low", "max"], "low", evidence);
+        var partial = new ApiProviderSnapshot
+        {
+            Models = ["gpt-5.6-sol"], ModelObservationScope = scope, ModelListComplete = false,
+            LastCheckedAt = DateTimeOffset.UnixEpoch.AddDays(1),
+        };
+        profile.ModelInventory.ApplyModelObservation(partial);
+        profile.DiscoveredModels = partial.Models.ToList();
+        providerStore.Save(profile);
+
+        var edit = CreateEditResult(profile, "gpt-5.6-sol");
+        edit.ModelInventory = providerStore.GetById(profile.Id)!.ModelInventory;
+        edit.DiscoveredModels = partial.Models.ToList();
+        var dialog = new FakeProviderDialogService { EditResult = edit };
+        var switches = new RecordingTargetSwitchService(providerStore);
+        var catalogs = new CodexModelCatalogService(fs, paths);
+        using var viewModel = CreateViewModel(temp.Root, fs, paths, providerStore, dialog, switches, modelCatalogs: catalogs);
+        var card = new ApiProviderItemViewModel(profile, descriptor: null, hasSecret: true, isTargetActive: false);
+        viewModel.Items.Add(card);
+
+        await viewModel.EditApiProviderAsync(card);
+
+        var saved = providerStore.GetById(profile.Id)!;
+        var savedModel = saved.ModelInventory!.Models.Single(model => model.Slug == retained.Slug);
+        Assert.Equal(ModelAvailability.Reported, savedModel.Availability);
+        Assert.Equal(evidence, savedModel.ObservedVision);
+        Assert.Collection(savedModel.ObservedReasoning!.SupportedEfforts,
+            effort => Assert.Equal("low", effort), effort => Assert.Equal("max", effort));
+        Assert.Equal(partial.Models, saved.DiscoveredModels);
+        using var catalog = JsonDocument.Parse(File.ReadAllText(paths.GetCodexProfileFiles(profile.Id, api: true).CatalogPath!));
+        var entry = catalog.RootElement.GetProperty("models").EnumerateArray().Single(model =>
+            model.GetProperty("slug").ValueEquals(retained.Slug));
+        Assert.Equal("list", entry.GetProperty("visibility").GetString());
+        Assert.Contains(entry.GetProperty("input_modalities").EnumerateArray(), value => value.ValueEquals("image"));
+        Assert.Equal("low", entry.GetProperty("default_reasoning_level").GetString());
+        Assert.Equal(0, switches.CallCount);
     }
 
     [Fact]
@@ -428,7 +482,8 @@ public sealed class ApiProvidersViewModelSelectionTests
         IApiModelInventoryRefreshService? modelRefreshService = null,
         IApiKeySecretStore? apiKeyStore = null,
         IProviderInspectionService? inspection = null,
-        AppNotificationService? notifications = null)
+        AppNotificationService? notifications = null,
+        ICodexModelCatalogService? modelCatalogs = null)
     {
         var clock = new FakeClock();
         var profileStore = new ProfileStore(fs, paths.ProfilesPath);
@@ -447,7 +502,7 @@ public sealed class ApiProvidersViewModelSelectionTests
             new AppSettings { AlwaysConfirmSwitch = false },
             notifications ?? new AppNotificationService(),
             new AppBusyService(),
-            dispatcher: ImmediateUiDispatcher.Instance, providerInspectionService: inspection);
+            dispatcher: ImmediateUiDispatcher.Instance, providerInspectionService: inspection, modelCatalogs: modelCatalogs);
     }
 
     private static ApiProviderProfile CreateProfile(Guid? profileId = null)
