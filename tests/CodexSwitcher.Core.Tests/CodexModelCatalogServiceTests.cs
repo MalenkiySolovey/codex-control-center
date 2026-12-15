@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
+using Codex.RuntimeKit.Configuration;
 using CodexSwitcher.Core.Providers.Services;
 using CodexSwitcher.Core.Routing.Contracts;
 using CodexSwitcher.Core.Routing.Models;
@@ -345,12 +346,12 @@ public sealed class CodexModelCatalogServiceTests
     {
         using var temp = new TempDir();
         var paths = new AppPaths(temp.Root);
-        var validations = new List<(string Runtime, string Catalog)>();
+        var validations = new List<(string Runtime, string Catalog, bool FinalExists)>();
         var rejectStoreCatalog = false;
         var service = new CodexModelCatalogService(_fs, paths, new FakeRuntimeResolver("0.177.4"),
             null, (runtime, catalog) =>
             {
-                validations.Add((runtime, catalog));
+                validations.Add((runtime, catalog, File.Exists(Path.Combine(Path.GetDirectoryName(catalog)!, "models.json"))));
                 if (runtime == "store-cli" && rejectStoreCatalog) throw new InvalidOperationException("Fixture CLI rejected the catalog.");
             });
         var profile = new ApiProviderProfile { Id = Guid.NewGuid(), Nickname = "Fixture", SelectedModel = "fixture" };
@@ -362,7 +363,7 @@ public sealed class CodexModelCatalogServiceTests
         var refreshed = service.EnsureProfileModelCatalog(profile)!;
         var canonical = paths.GetCodexProfileFiles(profile.Id, api: true).CatalogPath!;
         rejectStoreCatalog = true;
-        Assert.Throws<InvalidOperationException>(() => service.FindPublishedProfileModelCatalog(profile, runtime: desktop));
+        Assert.Throws<InvalidDataException>(() => service.FindPublishedProfileModelCatalog(profile, runtime: desktop));
         Assert.False(File.Exists(validations.Last().Catalog));
         Assert.Equal(File.ReadAllText(refreshed), File.ReadAllText(canonical));
         rejectStoreCatalog = false;
@@ -373,7 +374,13 @@ public sealed class CodexModelCatalogServiceTests
         Assert.NotEqual(initial, applied);
         Assert.NotEqual(refreshed, applied);
         Assert.Contains(new string('d', 12), applied);
-        Assert.Contains(("store-cli", applied), validations);
+        Assert.Contains(validations, item => item.Runtime == "store-cli" &&
+            Path.GetDirectoryName(item.Catalog) == Path.GetDirectoryName(applied));
+        Assert.All(validations, item =>
+        {
+            Assert.False(item.FinalExists);
+            Assert.False(File.Exists(item.Catalog));
+        });
         Assert.Equal(File.ReadAllText(refreshed), File.ReadAllText(applied));
         using var previous = JsonDocument.Parse(File.ReadAllText(initial));
         using var current = JsonDocument.Parse(File.ReadAllText(applied));
@@ -385,6 +392,75 @@ public sealed class CodexModelCatalogServiceTests
 
         static IEnumerable<string?> Modalities(JsonDocument doc) => doc.RootElement.GetProperty("models")[0]
             .GetProperty("input_modalities").EnumerateArray().Select(value => value.GetString());
+    }
+
+    [Fact]
+    public async Task DesktopProfileCatalog_RejectedRevisionDoesNotStopWatchingForNextPublication()
+    {
+        using var temp = new TempDir();
+        var paths = new AppPaths(temp.Root);
+        var profile = new ApiProviderProfile { Id = Guid.NewGuid(), Nickname = "Fixture", SelectedModel = "fixture" };
+        var desktop = new CodexCatalogRuntime("store-cli", "0.177.4", new string('d', 64));
+        var reject = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var service = new CodexModelCatalogService(_fs, paths, new FakeRuntimeResolver("0.177.4"), null,
+            (runtime, catalog) =>
+            {
+                if (runtime != "store-cli" || !File.ReadAllText(catalog).Contains("Rejected fixture", StringComparison.Ordinal)) return;
+                reject.TrySetResult();
+                throw new InvalidOperationException("Fixture CLI rejected the catalog.");
+            });
+        var initialPath = service.EnsureProfileModelCatalog(profile, runtime: desktop)!;
+        var initial = new CodexProfileRevision(profile.Id, profile.Id, "credential", "route", "runtime", "source", "config",
+            initialPath, "initial-hash", "config.toml", "initial");
+        var profileGate = new object();
+        var coordinator = new CodexProfileRevisionCoordinator(initial, () =>
+        {
+            lock (profileGate)
+            {
+                var catalog = service.FindPublishedProfileModelCatalog(profile, runtime: desktop)
+                    ?? throw new InvalidDataException("No published catalog for this runtime.");
+                var hash = CodexProfileRevisionStore.Hash(File.ReadAllBytes(catalog));
+                return initial with { CatalogPath = catalog, CatalogHash = hash, RevisionId = hash };
+            }
+        }, (_, _, _) => Task.FromResult(CodexProfileRevisionState.Current));
+        var observation = new TaskCompletionSource<CodexProfileRevisionStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var recovered = new TaskCompletionSource<CodexProfileRevisionStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var files = paths.GetCodexProfileFiles(profile.Id, api: true);
+        await using var watcher = new CodexProfileRevisionWatcher(files, async token =>
+        {
+            try
+            {
+                await coordinator.ObserveAsync(token);
+                var status = coordinator.Status;
+                if (reject.Task.IsCompleted && status.Applied == initial) observation.TrySetResult(status);
+                if (status.State == CodexProfileRevisionState.Current && status.Applied != initial) recovered.TrySetResult(status);
+            }
+            catch (Exception error)
+            {
+                observation.TrySetException(error);
+                throw;
+            }
+        });
+
+        Publish("Rejected fixture");
+        var failure = await observation.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(CodexProfileRevisionState.InvalidSource, failure.State);
+        Assert.Equal(initial, failure.Applied);
+        Assert.Null(failure.Desired);
+
+        Publish("Accepted fixture");
+        var current = await recovered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.NotEqual(initialPath, current.Applied.CatalogPath);
+        Assert.Contains("Accepted fixture", File.ReadAllText(current.Applied.CatalogPath!));
+
+        void Publish(string label)
+        {
+            lock (profileGate)
+            {
+                profile.ModelInventory!.Models.Single().DisplayName = label;
+                service.EnsureProfileModelCatalog(profile);
+            }
+        }
     }
 
     [Fact]

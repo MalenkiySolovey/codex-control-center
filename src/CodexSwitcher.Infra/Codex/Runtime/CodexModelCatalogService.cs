@@ -293,7 +293,15 @@ public sealed class CodexModelCatalogService : ICodexModelCatalogService
 
                 // Refresh can publish through a different CLI. Reuse only the exact
                 // published content, validating the copy for the requested Store CLI.
-                WriteValidatedCatalog(profileDir, catalogPath, catalogJson, runtimeExecutable);
+                try
+                {
+                    WriteValidatedCatalog(profileDir, catalogPath, catalogJson, fullContentHash, runtimeExecutable);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    // Source rejection must not terminate the profile revision watcher.
+                    throw new InvalidDataException("The published model catalog could not be verified by the running Codex CLI.", ex);
+                }
                 return catalogPath;
             }
 
@@ -310,7 +318,7 @@ public sealed class CodexModelCatalogService : ICodexModelCatalogService
                 return catalogPath;
             }
 
-            WriteValidatedCatalog(profileDir, catalogPath, catalogJson, runtimeExecutable);
+            WriteValidatedCatalog(profileDir, catalogPath, catalogJson, fullContentHash, runtimeExecutable);
             PublishCanonicalCatalog(profile.Id, catalogJson, fullContentHash);
             return catalogPath;
         }
@@ -319,18 +327,25 @@ public sealed class CodexModelCatalogService : ICodexModelCatalogService
     private bool MatchesCatalogHash(string path, string hash) =>
         _fs.FileExists(path) && CodexProfileRevisionStore.Hash(_fs.ReadAllBytes(path)) == hash;
 
-    private void WriteValidatedCatalog(string directory, string path, string json, string? runtimeExecutable)
+    private void WriteValidatedCatalog(string directory, string path, string json, string hash, string? runtimeExecutable)
     {
         if (!_fs.DirectoryExists(directory)) _fs.CreateDirectory(directory);
-        _fs.WriteAllTextAtomic(path, json);
+        var staged = Path.Combine(directory, $"models.pending.{Guid.NewGuid():N}.json");
+        CodexProfileFiles.ValidateLocalPath(staged);
         try
         {
-            ValidateCatalog(runtimeExecutable, path);
+            _fs.WriteAllTextAtomic(staged, json);
+            ValidateCatalog(runtimeExecutable, staged);
+            if (!MatchesCatalogHash(staged, hash))
+                throw new InvalidDataException("The staged model catalog changed during validation.");
+
+            try { _fs.Move(staged, path, overwrite: false); }
+            catch (IOException) when (MatchesCatalogHash(path, hash)) { /* A matching immutable copy already exists. */ }
         }
-        catch
+        finally
         {
-            try { _fs.Delete(path); } catch { }
-            throw;
+            try { _fs.Delete(staged); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
     }
 
