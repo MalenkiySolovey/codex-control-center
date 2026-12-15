@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Codex.RuntimeKit.Desktop.Discovery;
 using CodexSwitcher.App.Services;
 using CodexSwitcher.Core.Tests.TestSupport;
 
@@ -21,13 +22,50 @@ public sealed class MainCodexShortcutTests
         File.WriteAllText(native, "untouched fixture");
 
         new MainCodexShortcut(desktop, settings, first).CreateOrUpdate();
-        Assert.Equal((first, $"--open-main-codex \"{settings}\""), ReadShellLink(companion));
+        var created = ReadShellLink(companion);
+        Assert.Equal((first, $"--open-main-codex \"{settings}\""), (created.Target, created.Arguments));
         var updated = new MainCodexShortcut(desktop, settings, second);
         updated.CreateOrUpdate();
-        Assert.Equal((second, $"--open-main-codex \"{settings}\""), ReadShellLink(companion));
+        var replaced = ReadShellLink(companion);
+        Assert.Equal((second, $"--open-main-codex \"{settings}\""), (replaced.Target, replaced.Arguments));
         updated.Remove();
         Assert.False(File.Exists(companion));
         Assert.Equal("untouched fixture", File.ReadAllText(native));
+    }
+
+    [Fact]
+    public void RegisteredStoreIconIsUsedByCreatedAndUpdatedShellLinks()
+    {
+        // Exact-installation check: no Store app, .lnk target or user settings are opened.
+        var expectedResource = Environment.GetEnvironmentVariable("CCC_TEST_STORE_ICON");
+        if (!OperatingSystem.IsWindows() || string.IsNullOrEmpty(expectedResource)) return;
+        var discovery = new CodexDesktopDiscovery().Discover();
+        Assert.True(discovery.IsAvailable, discovery.DiagnosticCode);
+        var installed = discovery.Installation!;
+        Assert.Equal(expectedResource, Path.Combine(Path.GetDirectoryName(installed.ExecutablePath)!,
+            "resources", "icon-chatgpt.ico"), ignoreCase: true);
+
+        using var temp = new TempDir();
+        var desktop = Directory.CreateDirectory(temp.Combine("desktop")).FullName;
+        var settings = Directory.CreateDirectory(temp.Combine("settings with spaces")).FullName;
+        File.WriteAllText(Path.Combine(settings, "settings.json"), "{}");
+        var link = Path.Combine(desktop, "Codex (CCC).lnk");
+        var bytes = File.ReadAllBytes(expectedResource);
+        var expectedIcon = Path.Combine(settings, "runtime-private",
+            $"codex-shell-{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes))}.ico");
+
+        foreach (var directory in new[] { "first install", "second install" })
+        {
+            var target = MakeExecutable(temp, directory);
+            new MainCodexShortcut(desktop, settings, target).CreateOrUpdate();
+            var actual = ReadShellLink(link);
+            Assert.Equal((target, $"--open-main-codex \"{settings}\"", $"{expectedIcon},0"), actual);
+            Assert.Equal(bytes, File.ReadAllBytes(expectedIcon));
+            using var small = new System.Drawing.Icon(expectedIcon, 16, 16);
+            using var large = new System.Drawing.Icon(expectedIcon, 64, 64);
+            Assert.Equal(new System.Drawing.Size(16, 16), small.Size);
+            Assert.Equal(new System.Drawing.Size(64, 64), large.Size);
+        }
     }
 
     [Fact]
@@ -140,14 +178,15 @@ public sealed class MainCodexShortcutTests
         return path;
     }
 
-    private static (string Target, string Arguments) ReadShellLink(string path)
+    private static (string Target, string Arguments, string IconLocation) ReadShellLink(string path)
     {
         var shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
         object? link = null;
         try
         {
             link = ((dynamic)shell).CreateShortcut(path);
-            return ((string)((dynamic)link!).TargetPath, (string)((dynamic)link).Arguments);
+            dynamic shortcut = link!;
+            return ((string)shortcut.TargetPath, (string)shortcut.Arguments, (string)shortcut.IconLocation);
         }
         finally
         {
