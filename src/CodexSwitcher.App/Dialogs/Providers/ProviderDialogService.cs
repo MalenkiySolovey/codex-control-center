@@ -2071,7 +2071,7 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
               first.Verbosity == second.Verbosity &&
               first.ToolOutputTokenLimit == second.ToolOutputTokenLimit;
 
-    private static ApiProviderModelInventory RebaseInventoryEdits(
+    internal static ApiProviderModelInventory RebaseInventoryEdits(
         ApiProviderModelInventory baseline,
         ApiProviderModelInventory local,
         ApiProviderModelInventory latest)
@@ -2085,42 +2085,50 @@ public sealed class ProviderDialogService : CommonDialogService, IProviderDialog
             .Where(model => !string.IsNullOrWhiteSpace(model.Slug))
             .GroupBy(model => model.Slug, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+        var sameObservationScope = local.ObservationScope is { } scope &&
+            string.Equals(scope, latest.ObservationScope, StringComparison.Ordinal);
 
         foreach (var localModel in local.Models.Where(model => !string.IsNullOrWhiteSpace(model.Slug)))
         {
             baselineBySlug.TryGetValue(localModel.Slug, out var baselineModel);
             rebasedBySlug.TryGetValue(localModel.Slug, out var latestModel);
 
-            if (baselineModel is null)
-            {
-                if (latestModel is null)
-                {
-                    latestModel = CloneInventoryModel(localModel);
-                    rebased.Models.Add(latestModel);
-                    rebasedBySlug[localModel.Slug] = latestModel;
-                }
-                else
-                {
-                    // A manually-added model may have appeared in the provider
-                    // response while the dialog was open. Keep the user's
-                    // explicit enablement and retain the mixed provenance.
-                    latestModel.Enabled = localModel.Enabled;
-                    latestModel.UserVision = localModel.UserVision;
-                    if ((localModel.DiscoverySource is ModelDiscoverySource.Manual or ModelDiscoverySource.Mixed) &&
-                        latestModel.DiscoverySource != ModelDiscoverySource.Manual)
-                    {
-                        latestModel.DiscoverySource = ModelDiscoverySource.Mixed;
-                    }
-                }
-
-                continue;
-            }
-
             if (latestModel is null)
             {
                 latestModel = CloneInventoryModel(localModel);
+                if (!sameObservationScope)
+                {
+                    // A copied row must not inherit the newest inventory's provenance.
+                    latestModel.ObservedVision = null;
+                    latestModel.ObservedReasoning = null;
+                    latestModel.Availability = ModelAvailability.Unknown;
+                    latestModel.LastSeenAt = null;
+                    if (latestModel.ContextEvidence is not null)
+                    {
+                        latestModel.ContextEvidence = null;
+                        latestModel.ContextWindow = null;
+                    }
+                }
                 rebased.Models.Add(latestModel);
                 rebasedBySlug[localModel.Slug] = latestModel;
+                continue;
+            }
+
+            if (baselineModel is null)
+            {
+                // Discovery reported a row which was manually added in the open dialog.
+                latestModel.Enabled = localModel.Enabled;
+                latestModel.UserVision = localModel.UserVision ?? latestModel.UserVision;
+                if (localModel.UserReasoning is not null)
+                {
+                    latestModel.UserReasoning = localModel.UserReasoning;
+                    latestModel.NativeUltraReasoning = localModel.NativeUltraReasoning;
+                }
+                if ((localModel.DiscoverySource is ModelDiscoverySource.Manual or ModelDiscoverySource.Mixed) &&
+                    latestModel.DiscoverySource != ModelDiscoverySource.Manual)
+                {
+                    latestModel.DiscoverySource = ModelDiscoverySource.Mixed;
+                }
                 continue;
             }
 
