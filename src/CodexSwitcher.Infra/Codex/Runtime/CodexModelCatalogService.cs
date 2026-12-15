@@ -286,11 +286,15 @@ public sealed class CodexModelCatalogService : ICodexModelCatalogService
             {
                 var canonical = _paths.GetCodexProfileFiles(profile.Id, api: true).CatalogPath!;
                 CodexProfileFiles.ValidateLocalPath(canonical);
-                return _fs.FileExists(canonical) && _fs.FileExists(catalogPath) &&
-                    CodexProfileRevisionStore.Hash(_fs.ReadAllBytes(canonical)) == fullContentHash &&
-                    CodexProfileRevisionStore.Hash(_fs.ReadAllBytes(catalogPath)) == fullContentHash
-                    ? catalogPath
-                    : null;
+                if (!MatchesCatalogHash(canonical, fullContentHash)) return null;
+                if (_fs.FileExists(catalogPath))
+                    return MatchesCatalogHash(catalogPath, fullContentHash) ? catalogPath : null;
+                if (runtime is null || (_customValidator is null && !File.Exists(runtimeExecutable))) return null;
+
+                // Refresh can publish through a different CLI. Reuse only the exact
+                // published content, validating the copy for the requested Store CLI.
+                WriteValidatedCatalog(profileDir, catalogPath, catalogJson, runtimeExecutable);
+                return catalogPath;
             }
 
             if (_fs.FileExists(catalogPath))
@@ -306,25 +310,27 @@ public sealed class CodexModelCatalogService : ICodexModelCatalogService
                 return catalogPath;
             }
 
-            if (!_fs.DirectoryExists(profileDir))
-            {
-                _fs.CreateDirectory(profileDir);
-            }
-
-            _fs.WriteAllTextAtomic(catalogPath, catalogJson);
-
-            try
-            {
-                ValidateCatalog(runtimeExecutable, catalogPath);
-            }
-            catch
-            {
-                try { _fs.Delete(catalogPath); } catch { }
-                throw;
-            }
-
+            WriteValidatedCatalog(profileDir, catalogPath, catalogJson, runtimeExecutable);
             PublishCanonicalCatalog(profile.Id, catalogJson, fullContentHash);
             return catalogPath;
+        }
+    }
+
+    private bool MatchesCatalogHash(string path, string hash) =>
+        _fs.FileExists(path) && CodexProfileRevisionStore.Hash(_fs.ReadAllBytes(path)) == hash;
+
+    private void WriteValidatedCatalog(string directory, string path, string json, string? runtimeExecutable)
+    {
+        if (!_fs.DirectoryExists(directory)) _fs.CreateDirectory(directory);
+        _fs.WriteAllTextAtomic(path, json);
+        try
+        {
+            ValidateCatalog(runtimeExecutable, path);
+        }
+        catch
+        {
+            try { _fs.Delete(path); } catch { }
+            throw;
         }
     }
 

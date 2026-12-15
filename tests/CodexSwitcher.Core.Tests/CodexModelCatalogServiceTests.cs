@@ -341,6 +341,107 @@ public sealed class CodexModelCatalogServiceTests
     }
 
     [Fact]
+    public void DesktopProfileCatalog_FollowsPublishedMetadataAcrossRuntimeFingerprints()
+    {
+        using var temp = new TempDir();
+        var paths = new AppPaths(temp.Root);
+        var validations = new List<(string Runtime, string Catalog)>();
+        var rejectStoreCatalog = false;
+        var service = new CodexModelCatalogService(_fs, paths, new FakeRuntimeResolver("0.177.4"),
+            null, (runtime, catalog) =>
+            {
+                validations.Add((runtime, catalog));
+                if (runtime == "store-cli" && rejectStoreCatalog) throw new InvalidOperationException("Fixture CLI rejected the catalog.");
+            });
+        var profile = new ApiProviderProfile { Id = Guid.NewGuid(), Nickname = "Fixture", SelectedModel = "fixture" };
+        var desktop = new CodexCatalogRuntime("store-cli", "0.177.4", new string('d', 64));
+        var initial = service.EnsureProfileModelCatalog(profile, runtime: desktop)!;
+        profile.ModelInventory!.Models.Single().UserVision = true;
+        Assert.Null(service.FindPublishedProfileModelCatalog(profile, runtime: desktop));
+
+        var refreshed = service.EnsureProfileModelCatalog(profile)!;
+        var canonical = paths.GetCodexProfileFiles(profile.Id, api: true).CatalogPath!;
+        rejectStoreCatalog = true;
+        Assert.Throws<InvalidOperationException>(() => service.FindPublishedProfileModelCatalog(profile, runtime: desktop));
+        Assert.False(File.Exists(validations.Last().Catalog));
+        Assert.Equal(File.ReadAllText(refreshed), File.ReadAllText(canonical));
+        rejectStoreCatalog = false;
+
+        var applied = service.FindPublishedProfileModelCatalog(profile, runtime: desktop);
+
+        Assert.NotNull(applied);
+        Assert.NotEqual(initial, applied);
+        Assert.NotEqual(refreshed, applied);
+        Assert.Contains(new string('d', 12), applied);
+        Assert.Contains(("store-cli", applied), validations);
+        Assert.Equal(File.ReadAllText(refreshed), File.ReadAllText(applied));
+        using var previous = JsonDocument.Parse(File.ReadAllText(initial));
+        using var current = JsonDocument.Parse(File.ReadAllText(applied));
+        Assert.DoesNotContain("image", Modalities(previous));
+        Assert.Contains("image", Modalities(current));
+        Assert.Equal(File.ReadAllText(refreshed), File.ReadAllText(canonical));
+        Assert.Equal(applied, service.FindPublishedProfileModelCatalog(profile, runtime: desktop));
+        Assert.Equal(4, validations.Count);
+
+        static IEnumerable<string?> Modalities(JsonDocument doc) => doc.RootElement.GetProperty("models")[0]
+            .GetProperty("input_modalities").EnumerateArray().Select(value => value.GetString());
+    }
+
+    [Fact]
+    public async Task DesktopProfileCatalog_ExactCliModelListReadsPublishedRevision()
+    {
+        var executable = Environment.GetEnvironmentVariable("CCC_TEST_STORE_CLI");
+        if (string.IsNullOrWhiteSpace(executable)) return;
+
+        using var temp = new TempDir();
+        var paths = new AppPaths(Path.Combine(temp.Root, "switchboard"), Path.Combine(temp.Root, "codex"));
+        paths.EnsureDirectories();
+        var version = CodexRuntimeResolver.ProbeVersion(executable);
+        using var cli = File.OpenRead(executable);
+        var fingerprint = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(cli));
+        var service = new CodexModelCatalogService(_fs, paths, new FakeRuntimeResolver(version), null, null);
+        var profile = new ApiProviderProfile
+        {
+            Id = Guid.NewGuid(), Nickname = "Fixture", SelectedModel = "fixture", StableCodexProviderId = "fixture_provider",
+        };
+        var desktop = new CodexCatalogRuntime(executable, version, fingerprint);
+        var initial = service.EnsureProfileModelCatalog(profile, runtime: desktop)!;
+        Assert.Collection(await ReadModalitiesAsync(initial, "initial"), value => Assert.Equal("text", value));
+
+        profile.ModelInventory!.Models.Single().UserVision = true;
+        var published = service.EnsureProfileModelCatalog(profile)!;
+        var current = service.FindPublishedProfileModelCatalog(profile, runtime: desktop);
+        Assert.NotNull(current);
+        Assert.NotEqual(published, current);
+        Assert.Collection(await ReadModalitiesAsync(current, "current"), value => Assert.Equal("text", value), value => Assert.Equal("image", value));
+
+        async Task<string?[]> ReadModalitiesAsync(string catalog, string revision)
+        {
+            var home = Path.Combine(temp.Root, revision);
+            Directory.CreateDirectory(home);
+            var escaped = catalog.Replace('\\', '/');
+            File.WriteAllText(Path.Combine(home, "config.toml"), $"""
+                model = "fixture"
+                model_provider = "fixture_provider"
+                model_catalog_json = "{escaped}"
+                [model_providers.fixture_provider]
+                name = "Fixture"
+                base_url = "http://127.0.0.1:1/v1"
+                wire_api = "responses"
+                """);
+            await using var client = new Codex.RuntimeKit.AppServer.CodexAppServerClient(new()
+            {
+                ExecutablePath = executable, CodexHome = home, SqliteHome = home, WorkingDirectory = home,
+            });
+            await client.StartAsync();
+            var response = await client.RequestAsync("model/list", new { limit = 20 });
+            var model = response.GetProperty("data").EnumerateArray().Single();
+            Assert.Equal("fixture", model.GetProperty("model").GetString());
+            return model.GetProperty("inputModalities").EnumerateArray().Select(value => value.GetString()).ToArray();
+        }
+    }
+
+    [Fact]
     public void EnsureProfileModelCatalog_GeneratesEachKnownApiProfileOwnCompleteEnabledInventory()
     {
         using var temp = new TempDir();

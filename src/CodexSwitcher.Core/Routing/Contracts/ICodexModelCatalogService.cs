@@ -36,7 +36,7 @@ public interface ICodexModelCatalogService
         EffectiveToolPolicy? toolPolicy = null,
         CodexCatalogRuntime? runtime = null);
 
-    /// <summary>Finds the previously verified immutable catalog backing this profile's canonical file.</summary>
+    /// <summary>Resolves an immutable catalog for the published profile, validating an exact copy for the specified runtime if needed.</summary>
     string? FindPublishedProfileModelCatalog(ApiProviderProfile profile, EffectiveToolPolicy? toolPolicy = null,
         CodexCatalogRuntime? runtime = null) => null;
 }
